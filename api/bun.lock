@@ -8,7 +8,7 @@
         "@node-rs/argon2": "^2.2.2",
         "better-auth": "~1.7.30",
         "hono": "^4.13.23",
-        "jose": "^6.2.19",
+        "jose": "^6.3.1",
         "js-yaml": "^4.3.3",
         "pino": "^10.4.0",
         "zod": "^4.6.7",
@@ -449,7 +449,7 @@
 
     "humanize-ms": ["humanize-ms@1.2.1", "", { "dependencies": { "ms": "^2.0.0" } }, "sha512-Fl70vYtsAFb/C06PTS9dZBo7ihau+Tu/DNCk/OyHhea07S+aeMWpFFkUaXRa8fI+ScZbEI8dfSxwY7gxZ9SAVQ=="],
 
-    "jose": ["jose@6.2.19", "", {}, "sha512-NnThKzdK4dJTUQOBoMB0bF3Xmw4EtbFTo4xzeLaoBwcuOdBVDQcKB3/86DUTWjVMXkZOdaqZVo2OU6DllhS+9Q=="],
+    "jose": ["jose@6.3.1", "", {}, "sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg=="],
 
     "joycon": ["joycon@3.1.1", "", {}, "sha512-34wB/Y7MW7bzjKRjUKTa46I2Z7eV62Rkhva+KkopW7Qvv/OSWBqvkSY7vusOPrNuZcUG3tApvdVgNB8POj3SPw=="],
 
