@@ -36,7 +36,7 @@ const X_CONTENT_TYPE_OPTIONS = "nosniff";
 const REFERRER_POLICY = "strict-origin-when-cross-origin";
 const PERMISSIONS_POLICY = "geolocation=(), microphone=(), camera=()";
 const CONTENT_SECURITY_POLICY =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' https://fonts.gstatic.com; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';";
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.github.com; base-uri 'self'; form-action 'self'; frame-ancestors 'self';";
 
 // Per-surface config. HSTS is declared per surface (not shared) because each
 // CF surface binds to its own host (count.racku.la vs d.racku.la); today both

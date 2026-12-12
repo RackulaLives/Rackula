@@ -280,6 +280,26 @@ export class LayoutTooLargeError extends Error {
 }
 
 /**
+ * Serialize a layout as one standalone YAML document, embedding user-uploaded
+ * device images (#617). Throws LayoutTooLargeError when the result would be too
+ * large to load again (#3553).
+ */
+export async function buildStandaloneYaml(
+  layout: Layout,
+  userImages?: ImageStoreMap,
+): Promise<{ yaml: string; blob: Blob; oversized: number }> {
+  const { serialized, oversized } = userImages
+    ? encodeUserImagesToYaml(userImages)
+    : { serialized: undefined, oversized: 0 };
+  const yaml = await serializeLayoutToYaml(layout, serialized);
+  const blob = new Blob([yaml], { type: "text/yaml" });
+  if (blob.size > MAX_PLAIN_YAML_BYTES) {
+    throw new LayoutTooLargeError(blob.size);
+  }
+  return { yaml, blob, oversized };
+}
+
+/**
  * Save a layout as a standalone YAML file, embedding user-uploaded device
  * images as base64 data URLs (#617) so the plain-YAML save no longer drops them.
  *
@@ -293,14 +313,7 @@ export async function downloadYamlFile(
   userImages?: ImageStoreMap,
 ): Promise<{ filename: string; oversized: number }> {
   const { fileSave } = await import("browser-fs-access");
-  const { serialized, oversized } = userImages
-    ? encodeUserImagesToYaml(userImages)
-    : { serialized: undefined, oversized: 0 };
-  const yamlContent = await serializeLayoutToYaml(layout, serialized);
-  const blob = new Blob([yamlContent], { type: "text/yaml" });
-  if (blob.size > MAX_PLAIN_YAML_BYTES) {
-    throw new LayoutTooLargeError(blob.size);
-  }
+  const { blob, oversized } = await buildStandaloneYaml(layout, userImages);
   const filename = buildYamlFilename(layout.name);
   await fileSave(blob, {
     fileName: filename,
