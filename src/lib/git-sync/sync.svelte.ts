@@ -14,7 +14,7 @@ import { loadFromFile } from "$lib/storage";
 import { buildStandaloneYaml, LayoutTooLargeError } from "$lib/utils/archive";
 import { downloadBlob } from "$lib/utils/export";
 import { persistenceDebug } from "$lib/utils/debug";
-import { createGitHubProvider } from "./github";
+import { createGitProvider } from "./platforms";
 import { GitSyncError, type GitProvider, type RemoteFile } from "./provider";
 import {
   loadGitSettings,
@@ -44,9 +44,9 @@ export const gitSyncState = {
 
 function connect(): Connection | null {
   const settings = loadGitSettings();
-  const token = loadGitToken();
+  const token = settings && loadGitToken(settings);
   if (!settings || !token) return null;
-  return { settings, provider: createGitHubProvider(settings, token) };
+  return { settings, provider: createGitProvider(settings, token) };
 }
 
 function reportFailure(error: unknown): void {

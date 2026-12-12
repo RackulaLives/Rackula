@@ -519,7 +519,17 @@ export const ACTION_REGISTRY: ActionDefinition[] = [
     bindings: [],
     enabledWhen: (ctx) => ctx.hasRacks,
     appMenuGroup: "layout-data",
-    keywords: ["git", "github", "push", "commit", "sync", "repository"],
+    keywords: [
+      "git",
+      "github",
+      "gitlab",
+      "forgejo",
+      "gitea",
+      "push",
+      "commit",
+      "sync",
+      "repository",
+    ],
   },
   {
     id: "git-load",
@@ -529,7 +539,17 @@ export const ACTION_REGISTRY: ActionDefinition[] = [
     // Replaces the working copy, so it is gated like restore-file.
     enabledWhen: (ctx) => !ctx.readOnly,
     appMenuGroup: "layout-data",
-    keywords: ["git", "github", "pull", "open", "sync", "repository"],
+    keywords: [
+      "git",
+      "github",
+      "gitlab",
+      "forgejo",
+      "gitea",
+      "pull",
+      "open",
+      "sync",
+      "repository",
+    ],
   },
   {
     id: "git-settings",
@@ -537,7 +557,16 @@ export const ACTION_REGISTRY: ActionDefinition[] = [
     scope: "global",
     bindings: [],
     appMenuGroup: "layout-data",
-    keywords: ["git", "github", "token", "repository", "sync"],
+    keywords: [
+      "git",
+      "github",
+      "gitlab",
+      "forgejo",
+      "gitea",
+      "token",
+      "repository",
+      "sync",
+    ],
   },
 
   // --- Layout (app menu) ----------------------------------------------------

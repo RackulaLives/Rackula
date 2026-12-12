@@ -22,7 +22,10 @@ export interface WriteFileRequest {
 export interface GitProvider {
   /** Read the file, or null when the platform reports that it is not there. */
   readFile(): Promise<RemoteFile | null>;
-  /** Create or update the file and return its new sha. */
+  /**
+   * Create or update the file and return its new sha, or "" when the platform
+   * cannot tell which version it became.
+   */
   writeFile(request: WriteFileRequest): Promise<string>;
 }
 

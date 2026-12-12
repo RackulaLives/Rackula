@@ -62,6 +62,13 @@ map "$rackula_trust_proxy:$http_x_forwarded_proto" $real_scheme {
     "1:https"      https;
 }
 
+# Extra git hosts for the Content-Security-Policy (#627). RACKULA_GIT_HOSTS is
+# validated and normalized by the Docker entrypoint wrapper: empty, or a list of
+# origins with a leading space. Used by security-headers.conf and location /.
+map "" $rackula_git_hosts {
+    default "${RACKULA_GIT_HOSTS}";
+}
+
 log_format rackula_auth_upstream_failure
     'auth_upstream_unavailable '
     'remote_addr=$remote_addr request_uri=$request_uri '
@@ -314,6 +321,10 @@ server {
         auth_request /_rackula_auth_check;
         error_page 401 = @auth_login_redirect;
         try_files $uri $uri/ /index.html;
+
+        # index.html repeats the policy in a meta tag, and the browser enforces
+        # both, so extra git hosts have to be added there as well.
+        sub_filter "https://gitea.com;" "https://gitea.com$rackula_git_hosts;";
 
         # The entry document must revalidate on every load: index.html references
         # the fingerprinted /assets/ bundles by name, so a cached copy pins the

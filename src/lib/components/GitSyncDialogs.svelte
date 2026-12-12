@@ -23,24 +23,44 @@
     forgetGitToken,
     loadGitSettings,
     loadGitToken,
+    parseBaseUrl,
     parsePath,
     parseRepo,
     parseToken,
     saveGitSettings,
     saveGitToken,
+    type GitPlatform,
   } from "$lib/git-sync/settings";
+  import {
+    apiUrlFor,
+    isServerAllowed,
+    PLATFORMS,
+  } from "$lib/git-sync/platforms";
 
   const settingsOpen = $derived(dialogStore.isOpen("gitSettings"));
 
+  let platform = $state<GitPlatform>("github");
+  let baseUrl = $state("");
   let repo = $state("");
   let path = $state("");
   let token = $state("");
-  let hasToken = $state(false);
+  // Replaced when the stored token changes, which is not reactive itself.
+  let tokenVersion = $state.raw({});
+  let baseUrlError = $state("");
   let repoError = $state("");
   let pathError = $state("");
   let tokenError = $state("");
   let saveError = $state("");
 
+  const info = $derived(PLATFORMS[platform]);
+  const validBaseUrl = $derived(parseBaseUrl(baseUrl));
+  const hasToken = $derived.by(() => {
+    void tokenVersion;
+    return (
+      validBaseUrl !== null &&
+      loadGitToken({ platform, baseUrl: validBaseUrl }) !== null
+    );
+  });
   const submitLabel = $derived(
     gitSyncState.pendingAction === "save"
       ? "Save to Git"
@@ -52,29 +72,66 @@
   $effect(() => {
     if (!settingsOpen) return;
     const settings = loadGitSettings();
+    // Nothing here may read form state, or editing the form would reset it.
+    platform = settings?.platform ?? "github";
+    baseUrl = settings?.baseUrl ?? PLATFORMS.github.defaultBaseUrl;
     repo = settings?.repo ?? "";
     path = settings?.path ?? "rackula.yaml";
     // The stored token is never put back into the page.
     token = "";
-    hasToken = loadGitToken() !== null;
-    repoError = pathError = tokenError = saveError = "";
+    tokenVersion = {};
+    clearErrors();
   });
+
+  function clearErrors() {
+    baseUrlError = repoError = pathError = tokenError = saveError = "";
+  }
+
+  function handlePlatformChange(
+    event: Event & { currentTarget: HTMLSelectElement },
+  ) {
+    platform = event.currentTarget.value as GitPlatform;
+    baseUrl = PLATFORMS[platform].defaultBaseUrl;
+    token = "";
+    clearErrors();
+  }
+
+  function checkBaseUrl(): string {
+    if (!validBaseUrl) return "Enter an address like https://git.example.com";
+    if (
+      window.location.protocol === "https:" &&
+      validBaseUrl.startsWith("http:")
+    ) {
+      return "Enter an https address. Browsers block http from an https page.";
+    }
+    const server = { platform, baseUrl: validBaseUrl };
+    return isServerAllowed(server)
+      ? ""
+      : `This Rackula instance may not connect to ${new URL(apiUrlFor(server)).origin}. If you host it yourself, add that address to RACKULA_GIT_HOSTS.`;
+  }
 
   function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
-    const validRepo = parseRepo(repo);
+    baseUrlError = checkBaseUrl();
+    const validRepo = parseRepo(repo, platform, validBaseUrl ?? "");
     const validPath = parsePath(path);
     const validToken = parseToken(token);
     const keepToken = hasToken && token.trim() === "";
 
-    repoError = validRepo ? "" : "Enter the repository as owner/name";
+    repoError = validRepo
+      ? ""
+      : platform === "gitlab"
+        ? "Enter the project as group/name"
+        : "Enter the repository as owner/name";
     pathError = validPath ? "" : "Enter a file path ending in .yaml or .yml";
     tokenError = validToken || keepToken ? "" : "Enter an access token";
+    if (!validBaseUrl || baseUrlError) return;
     if (!validRepo || !validPath || tokenError) return;
 
+    const server = { platform, baseUrl: validBaseUrl };
     const stored =
-      saveGitSettings({ repo: validRepo, path: validPath }) &&
-      (validToken === null || saveGitToken(validToken));
+      saveGitSettings({ ...server, repo: validRepo, path: validPath }) &&
+      (validToken === null || saveGitToken(server, validToken));
     if (!stored) {
       saveError =
         "This browser is blocking storage, so settings cannot be kept.";
@@ -90,7 +147,7 @@
 
   function handleForgetToken() {
     forgetGitToken();
-    hasToken = false;
+    tokenVersion = {};
     token = "";
   }
 
@@ -108,7 +165,44 @@
   onclose={() => dialogStore.close()}
 >
   <form class="git-form" onsubmit={handleSubmit} novalidate>
-    <p class="hint">Keep this layout as a YAML file in a GitHub repository.</p>
+    <p class="hint">Keep this layout as a YAML file in a Git repository.</p>
+
+    <div class="form-group">
+      <label for="git-platform">Platform</label>
+      <select
+        id="git-platform"
+        value={platform}
+        onchange={handlePlatformChange}
+      >
+        {#each Object.entries(PLATFORMS) as [id, { label }] (id)}
+          <option value={id}>{label}</option>
+        {/each}
+      </select>
+    </div>
+
+    {#if platform !== "github"}
+      <div class="form-group">
+        <label for="git-base-url">
+          {platform === "custom" ? "API address" : "Server address"}
+        </label>
+        <input
+          id="git-base-url"
+          type="url"
+          bind:value={baseUrl}
+          placeholder={platform === "custom"
+            ? "https://git.example.com/api/v3"
+            : "https://git.example.com"}
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-invalid={baseUrlError !== ""}
+          aria-describedby={baseUrlError ? "git-base-url-error" : undefined}
+        />
+        {#if baseUrlError}
+          <span class="error" id="git-base-url-error">{baseUrlError}</span>
+        {/if}
+      </div>
+    {/if}
 
     <div class="form-group">
       <label for="git-repo">Repository</label>
@@ -162,14 +256,14 @@
         <span class="error" id="git-token-error">{tokenError}</span>
       {/if}
       <span class="hint" id="git-token-hint">
-        Use a
-        <a
-          href="https://github.com/settings/personal-access-tokens/new"
-          target="_blank"
-          rel="noopener noreferrer">fine-grained token</a
-        >
-        limited to this repository, with read and write access to Contents. Rackula
-        keeps it only until you close this tab.
+        {info.tokenHint} Rackula keeps it only until you close this tab.
+        {#if info.tokenPage && validBaseUrl}
+          <a
+            href={validBaseUrl + info.tokenPage}
+            target="_blank"
+            rel="noopener noreferrer">Create a token</a
+          >
+        {/if}
       </span>
     </div>
 
@@ -240,7 +334,8 @@
     font-size: var(--font-size-base);
   }
 
-  .form-group input {
+  .form-group input,
+  .form-group select {
     padding: var(--space-2) var(--space-3);
     background: var(--colour-input-bg, var(--colour-bg));
     border: 1px solid var(--colour-border);
@@ -250,7 +345,8 @@
     font-family: inherit;
   }
 
-  .form-group input:focus {
+  .form-group input:focus,
+  .form-group select:focus {
     outline: none;
     border-color: var(--colour-selection);
     box-shadow: var(--glow-pink-sm);
@@ -291,6 +387,7 @@
 
   @media (max-width: 1024px) {
     .form-group input,
+    .form-group select,
     .actions :global(.btn) {
       min-height: var(--touch-target-min);
     }

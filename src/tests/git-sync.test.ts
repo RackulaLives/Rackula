@@ -1,6 +1,6 @@
 /**
- * Git sync (#627): saving to and loading from GitHub, exercised through the
- * same commands and dialogs the user drives, against an in-memory GitHub.
+ * Git sync (#627): saving to and loading from a git host, exercised through the
+ * same commands and dialogs the user drives, against in-memory servers.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/svelte";
@@ -8,12 +8,18 @@ import GitSyncDialogs from "$lib/components/GitSyncDialogs.svelte";
 import { dialogStore } from "$lib/stores/dialogs.svelte";
 import { getLayoutStore, resetLayoutStore } from "$lib/stores/layout.svelte";
 import { getToastStore, resetToastStore } from "$lib/stores/toast.svelte";
-import { loadFromGit, saveToGit } from "$lib/git-sync/sync.svelte";
 import {
+  loadFromGit,
+  openGitSettings,
+  saveToGit,
+} from "$lib/git-sync/sync.svelte";
+import {
+  parseBaseUrl,
   parsePath,
   parseRepo,
   saveGitSettings,
   saveGitToken,
+  type GitSyncSettings,
 } from "$lib/git-sync/settings";
 import { downloadBlob } from "$lib/utils/export";
 import { createTestLayout, createTestRack } from "./factories";
@@ -25,10 +31,107 @@ vi.mock("$lib/utils/export", async (importOriginal) => ({
 
 const TOKEN = "github_pat_test";
 const LAYOUT_ID = "550e8400-e29b-41d4-a716-446655440000";
+const GITHUB: GitSyncSettings = {
+  platform: "github",
+  baseUrl: "https://github.com",
+  repo: "me/homelab",
+  path: "racks/main.yaml",
+};
 
 const toBase64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
 const json = (status: number, body: unknown, headers = {}) =>
   new Response(JSON.stringify(body), { status, headers });
+
+interface RemoteState {
+  file: { content: string; sha: string } | null;
+  commit(content: string): void;
+  beforeWrite: (() => void) | null;
+}
+
+function createRemoteState(): RemoteState {
+  let version = 0;
+  const state: RemoteState = {
+    file: null,
+    commit(content) {
+      state.file = { content, sha: `sha-${++version}` };
+    },
+    beforeWrite: null,
+  };
+  return state;
+}
+
+/** Forgejo and Gitea: POST creates, PUT updates, under /api/v1. */
+function createFakeForgejo() {
+  const state = createRemoteState();
+  const url =
+    "https://git.homelab.example/api/v1/repos/me/homelab/contents/racks/main.yaml";
+  return Object.assign(state, {
+    async fetch(requested: string, init: RequestInit) {
+      const headers = new Headers(init.headers);
+      if (headers.get("Authorization") !== `token ${TOKEN}`)
+        return json(401, { message: "invalid token" });
+      if (requested !== url) return json(404, { message: "Not Found" });
+      if (init.method === "POST" || init.method === "PUT") {
+        if (headers.get("Content-Type") !== "application/json")
+          return json(422, { message: "Empty Content-Type" });
+        state.beforeWrite?.();
+        state.beforeWrite = null;
+        const body = JSON.parse(String(init.body));
+        if (init.method === "POST" && state.file)
+          return json(422, { message: "repository file already exists" });
+        if (init.method === "PUT" && body.sha !== state.file?.sha)
+          return json(422, { message: "sha does not match" });
+        state.commit(Buffer.from(body.content, "base64").toString("utf8"));
+        return json(200, { content: { sha: state.file!.sha } });
+      }
+      // A repository without any commit answers with an empty directory listing.
+      if (!state.file) return json(200, []);
+      return json(200, {
+        type: "file",
+        sha: state.file.sha,
+        encoding: "base64",
+        content: toBase64(state.file.content),
+      });
+    },
+  });
+}
+
+/** GitLab: its own repository files API, versioned by commit id. */
+function createFakeGitLab() {
+  const state = createRemoteState();
+  const project = "https://git.homelab.example/api/v4/projects/me%2Fhomelab";
+  const file = `${project}/repository/files/racks%2Fmain.yaml`;
+  return Object.assign(state, {
+    async fetch(requested: string, init: RequestInit) {
+      if (new Headers(init.headers).get("PRIVATE-TOKEN") !== TOKEN)
+        return json(401, { message: "401 Unauthorized" });
+      if (requested === project) return json(200, { default_branch: "trunk" });
+      if (requested.split("?")[0] !== file)
+        return json(404, { message: "404 Project Not Found" });
+      if (init.method === "POST" || init.method === "PUT") {
+        state.beforeWrite?.();
+        state.beforeWrite = null;
+        const body = JSON.parse(String(init.body));
+        if (body.branch !== "trunk")
+          return json(400, { message: "You can only create or edit files" });
+        if (init.method === "POST" && state.file)
+          return json(400, {
+            message: "A file with this name already exists",
+          });
+        if (init.method === "PUT" && body.last_commit_id !== state.file?.sha)
+          return json(400, { message: "The file has changed" });
+        state.commit(Buffer.from(body.content, "base64").toString("utf8"));
+        return json(200, { file_path: "racks/main.yaml", branch: "trunk" });
+      }
+      if (!state.file) return json(404, { message: "404 File Not Found" });
+      return json(200, {
+        encoding: "base64",
+        content: toBase64(state.file.content),
+        last_commit_id: state.file.sha,
+      });
+    },
+  });
+}
 
 /** GitHub's contents API for one file, including its sha checks on write. */
 function createFakeGitHub() {
@@ -104,8 +207,8 @@ describe("git sync", () => {
     vi.mocked(downloadBlob).mockClear();
     github = createFakeGitHub();
     vi.stubGlobal("fetch", vi.fn(github.fetch));
-    saveGitSettings({ repo: "me/homelab", path: "racks/main.yaml" });
-    saveGitToken(TOKEN);
+    saveGitSettings(GITHUB);
+    saveGitToken(GITHUB, TOKEN);
     openLayout("Basement");
   });
 
@@ -261,7 +364,7 @@ describe("git sync", () => {
 
   it("stops using a forgotten token", async () => {
     render(GitSyncDialogs);
-    dialogStore.open("gitSettings");
+    openGitSettings();
     await fireEvent.click(
       await screen.findByRole("button", { name: "Forget token" }),
     );
@@ -271,6 +374,169 @@ describe("git sync", () => {
 
     expect(dialogStore.isOpen("gitSettings")).toBe(true);
     expect(github.file).toBeNull();
+  });
+
+  describe.each([
+    ["forgejo" as const, createFakeForgejo],
+    ["gitlab" as const, createFakeGitLab],
+  ])("on a self-hosted %s server", (platform, createServer) => {
+    const settings: GitSyncSettings = {
+      ...GITHUB,
+      platform,
+      baseUrl: "https://git.homelab.example",
+    };
+    let server: ReturnType<typeof createServer>;
+
+    beforeEach(() => {
+      server = createServer();
+      vi.stubGlobal("fetch", vi.fn(server.fetch));
+      saveGitSettings(settings);
+      saveGitToken(settings, TOKEN);
+    });
+
+    it("creates the file, updates it, and loads it back", async () => {
+      openLayout("Kühlraum 機架");
+      await saveToGit();
+      editLayout("Second edit");
+      await saveToGit();
+      expect(dialogStore.isOpen("gitConflict")).toBe(false);
+      openLayout("Other", "550e8400-e29b-41d4-a716-446655440001");
+
+      await loadFromGit();
+
+      expect(layoutStore.layout.name).toBe("Kühlraum 機架");
+      expect(layoutStore.racks[0]?.name).toBe("Second edit");
+    });
+
+    it.each([
+      ["created", false],
+      ["changed", true],
+    ])(
+      "does not overwrite a file %s during the save",
+      async (_name, existed) => {
+        if (existed) await saveToGit();
+        editLayout("Mine");
+        server.beforeWrite = () => server.commit("theirs");
+
+        await saveToGit();
+
+        expect(dialogStore.isOpen("gitConflict")).toBe(true);
+        expect(server.file?.content).toBe("theirs");
+      },
+    );
+
+    it("names the server when it rejects the token", async () => {
+      saveGitToken(settings, "wrong");
+
+      await saveToGit();
+
+      expect(toastMessages()).toContainEqual(
+        expect.stringMatching(
+          /git\.homelab\.example rejected the access token/,
+        ),
+      );
+    });
+  });
+
+  it("notices a GitLab commit that lands right after a save", async () => {
+    const settings: GitSyncSettings = {
+      ...GITHUB,
+      platform: "gitlab",
+      baseUrl: "https://git.homelab.example",
+    };
+    const server = createFakeGitLab();
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const response = await server.fetch(url, init);
+      if (init.method === "POST") server.commit("theirs");
+      return response;
+    });
+    saveGitSettings(settings);
+    saveGitToken(settings, TOKEN);
+    await saveToGit();
+    editLayout("Mine");
+
+    await saveToGit();
+
+    expect(dialogStore.isOpen("gitConflict")).toBe(true);
+    expect(server.file?.content).toBe("theirs");
+  });
+
+  it("treats a custom address as a GitHub-compatible API", async () => {
+    const settings: GitSyncSettings = {
+      ...GITHUB,
+      platform: "custom",
+      baseUrl: "https://ghe.example/api/v3",
+    };
+    saveGitSettings(settings);
+    saveGitToken(settings, TOKEN);
+
+    await saveToGit();
+
+    expect(github.file?.content).toContain("Basement");
+    expect(vi.mocked(fetch).mock.calls[0]![0]).toBe(
+      "https://ghe.example/api/v3/repos/me/homelab/contents/racks/main.yaml",
+    );
+  });
+
+  it("never sends a token to a server it was not entered for", async () => {
+    render(GitSyncDialogs);
+    openGitSettings();
+    await fireEvent.change(await screen.findByLabelText("Platform"), {
+      target: { value: "gitlab" },
+    });
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Save settings" }),
+    );
+    expect(screen.getByText("Enter an access token")).toBeInTheDocument();
+
+    // Another tab can change the shared settings while this one has a token.
+    saveGitSettings({
+      ...GITHUB,
+      platform: "gitlab",
+      baseUrl: "https://gitlab.com",
+    });
+    dialogStore.close();
+    await saveToGit();
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(dialogStore.isOpen("gitSettings")).toBe(true);
+  });
+
+  it("explains a server that the security policy does not allow", async () => {
+    const policy = document.createElement("meta");
+    policy.httpEquiv = "Content-Security-Policy";
+    policy.content =
+      "default-src 'self'; connect-src 'self' https://gitlab.com;";
+    document.head.append(policy);
+    try {
+      render(GitSyncDialogs);
+      openGitSettings();
+      await fireEvent.change(await screen.findByLabelText("Platform"), {
+        target: { value: "gitlab" },
+      });
+      const address = screen.getByLabelText("Server address");
+      await fireEvent.input(screen.getByLabelText("Access token"), {
+        target: { value: TOKEN },
+      });
+
+      await fireEvent.input(address, {
+        target: { value: "https://git.homelab.example" },
+      });
+      await fireEvent.click(
+        screen.getByRole("button", { name: "Save settings" }),
+      );
+      expect(screen.getByText(/RACKULA_GIT_HOSTS/)).toBeInTheDocument();
+
+      await fireEvent.input(address, {
+        target: { value: "https://gitlab.com" },
+      });
+      await fireEvent.click(
+        screen.getByRole("button", { name: "Save settings" }),
+      );
+      expect(dialogStore.isOpen("gitSettings")).toBe(false);
+    } finally {
+      policy.remove();
+    }
   });
 });
 
@@ -283,7 +549,26 @@ describe("git settings input", () => {
     ["https://evil.example/me/homelab", null],
     ["me/homelab?ref=x", null],
   ])("reads repository %s as %s", (input, expected) => {
-    expect(parseRepo(input)).toBe(expected);
+    expect(parseRepo(input, "github", "https://github.com")).toBe(expected);
+  });
+
+  it("accepts nested groups on GitLab only", () => {
+    const pasted = "https://git.example/lab/racks/home";
+    expect(parseRepo(pasted, "gitlab", "https://git.example")).toBe(
+      "lab/racks/home",
+    );
+    expect(parseRepo(pasted, "forgejo", "https://git.example")).toBeNull();
+  });
+
+  it.each([
+    ["https://git.example/", "https://git.example"],
+    ["http://git.lan:3000/forgejo/", "http://git.lan:3000/forgejo"],
+    ["git.example", null],
+    ["ftp://git.example", null],
+    ["https://user:secret@git.example", null],
+    ["https://git.example/?a=b", null],
+  ])("reads server address %s as %s", (input, expected) => {
+    expect(parseBaseUrl(input)).toBe(expected);
   });
 
   it.each([
