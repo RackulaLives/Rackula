@@ -9,6 +9,7 @@
   import ConfirmReplaceDialog from "./ConfirmReplaceDialog.svelte";
   import Button from "./ui/Button.svelte";
   import { dialogStore } from "$lib/stores/dialogs.svelte";
+  import { getToastStore } from "$lib/stores/toast.svelte";
   import { handleSaveAsArchive } from "$lib/storage";
   import {
     closeConflict,
@@ -143,6 +144,14 @@
     dialogStore.close();
     if (action === "save") void saveToGit();
     if (action === "load") void loadFromGit();
+    if (action === null) {
+      getToastStore().showToast(
+        "Git settings saved. The layout itself was not saved.",
+        "success",
+        10000,
+        { label: "Save to Git", onClick: () => void saveToGit() },
+      );
+    }
   }
 
   function handleForgetToken() {

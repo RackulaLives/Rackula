@@ -362,6 +362,21 @@ describe("git sync", () => {
     expect(JSON.stringify({ ...localStorage })).not.toContain(TOKEN);
   });
 
+  it("says that saving the settings did not save the layout", async () => {
+    render(GitSyncDialogs);
+    openGitSettings();
+
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Save settings" }),
+    );
+    expect(github.file).toBeNull();
+    const toast = getToastStore().toasts.at(-1);
+    expect(toast?.message).toMatch(/layout itself was not saved/);
+
+    toast?.action?.onClick();
+    await waitFor(() => expect(github.file?.content).toContain("Basement"));
+  });
+
   it("stops using a forgotten token", async () => {
     render(GitSyncDialogs);
     openGitSettings();
