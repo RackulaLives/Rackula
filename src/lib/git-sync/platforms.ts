@@ -60,6 +60,15 @@ export function apiUrlFor({ platform, baseUrl }: GitServer): string {
   }
 }
 
+function originOf(source: string): string | null {
+  try {
+    // The same normalisation as the server address: case and default port.
+    return new URL(source).origin;
+  } catch {
+    return null; // A keyword such as 'self'
+  }
+}
+
 /**
  * Whether the page's Content-Security-Policy lets the browser call this server.
  * The meta tag in index.html carries the same connect-src as the HTTP header,
@@ -72,7 +81,10 @@ export function isServerAllowed(server: GitServer): boolean {
   const sources = policy?.match(/connect-src ([^;]*)/)?.[1]?.split(/\s+/);
   if (!sources) return true;
   const { origin } = new URL(apiUrlFor(server));
-  return origin === window.location.origin || sources.includes(origin);
+  return (
+    origin === window.location.origin ||
+    sources.some((source) => originOf(source) === origin)
+  );
 }
 
 export function createGitProvider(

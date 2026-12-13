@@ -9,8 +9,9 @@
 import { getLayoutStore } from "$lib/stores/layout.svelte";
 import { getImageStore } from "$lib/stores/images.svelte";
 import { getToastStore } from "$lib/stores/toast.svelte";
+import { getUIStore } from "$lib/stores/ui.svelte";
 import { dialogStore } from "$lib/stores/dialogs.svelte";
-import { loadFromFile } from "$lib/storage";
+import { beginLoad, loadFromFile } from "$lib/storage";
 import { buildStandaloneYaml, LayoutTooLargeError } from "$lib/utils/archive";
 import { downloadBlob } from "$lib/utils/export";
 import { persistenceDebug } from "$lib/utils/debug";
@@ -78,7 +79,10 @@ async function withConnection(
   action: GitSyncAction,
   run: (connection: Connection) => Promise<void>,
 ): Promise<void> {
-  if (busy) return;
+  if (busy) {
+    getToastStore().showToast("Git sync is still running", "info");
+    return;
+  }
   const connection = connect();
   if (!connection) {
     openGitSettings(action);
@@ -92,6 +96,15 @@ async function withConnection(
   } finally {
     busy = false;
   }
+}
+
+/** Returns a check whether the layout open now is still open and unedited. */
+function watchOpenLayout(): () => boolean {
+  const layoutStore = getLayoutStore();
+  const id = layoutStore.layout.metadata?.id;
+  const { revision } = layoutStore;
+  return () =>
+    layoutStore.layout.metadata?.id === id && layoutStore.revision === revision;
 }
 
 function showConflict(remote: RemoteFile): void {
@@ -110,7 +123,8 @@ async function push(
   const layoutStore = getLayoutStore();
   const toastStore = getToastStore();
   // Captured up front: the user can edit or switch layouts during the request.
-  const { layout, changesSinceExport } = layoutStore;
+  const { layout } = layoutStore;
+  const isUnchanged = watchOpenLayout();
   const layoutId = layout.metadata?.id ?? "";
   const { yaml } = await buildStandaloneYaml(
     layout,
@@ -119,12 +133,7 @@ async function push(
 
   const finish = (sha: string, message: string) => {
     saveSyncBase(layoutId, settings, sha);
-    if (
-      layoutStore.layout.metadata?.id === layoutId &&
-      layoutStore.changesSinceExport === changesSinceExport
-    ) {
-      layoutStore.markExported();
-    }
+    if (isUnchanged()) layoutStore.markExported();
     toastStore.showToast(message, "success");
   };
 
@@ -172,6 +181,10 @@ async function push(
 }
 
 async function pull({ settings, provider }: Connection): Promise<void> {
+  // Both taken before the request: a file opened or an edit made while it is
+  // running is newer than this load.
+  const isLatest = beginLoad();
+  const isUnchanged = watchOpenLayout();
   const remote = await provider.readFile();
   if (!remote) {
     throw new GitSyncError(
@@ -184,7 +197,16 @@ async function pull({ settings, provider }: Connection): Promise<void> {
   const file = new File([remote.content], "layout.yaml", { type: "text/yaml" });
   const loaded = await loadFromFile(file, {
     successMessage: `Loaded ${settings.repo}/${settings.path}`,
+    isLatest: () => isLatest() && isUnchanged(),
   });
+  if (!loaded && isLatest() && !isUnchanged()) {
+    getToastStore().showToast(
+      "The open layout changed while loading from Git, so it was not replaced.",
+      "warning",
+      10000,
+      { label: "Load again", onClick: () => void loadFromGit() },
+    );
+  }
   const layoutId = getLayoutStore().layout.metadata?.id;
   if (loaded && layoutId) saveSyncBase(layoutId, settings, remote.sha);
 }
@@ -208,6 +230,14 @@ export function saveToGit(): Promise<void> {
  * exist nowhere else need a confirmation first.
  */
 export function loadFromGit(): Promise<void> {
+  // Also reached from the conflict dialog, which stays usable when read-only.
+  if (getUIStore().readOnly) {
+    getToastStore().showToast(
+      "This layout is read-only, so it was not replaced.",
+      "warning",
+    );
+    return Promise.resolve();
+  }
   if (connect() && getLayoutStore().changesSinceExport > 0) {
     dialogStore.open("gitReplace");
     return Promise.resolve();

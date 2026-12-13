@@ -8,6 +8,8 @@ import GitSyncDialogs from "$lib/components/GitSyncDialogs.svelte";
 import { dialogStore } from "$lib/stores/dialogs.svelte";
 import { getLayoutStore, resetLayoutStore } from "$lib/stores/layout.svelte";
 import { getToastStore, resetToastStore } from "$lib/stores/toast.svelte";
+import { getUIStore, resetUIStore } from "$lib/stores/ui.svelte";
+import { loadFromFile } from "$lib/storage";
 import {
   loadFromGit,
   openGitSettings,
@@ -21,6 +23,7 @@ import {
   saveGitToken,
   type GitSyncSettings,
 } from "$lib/git-sync/settings";
+import { isServerAllowed } from "$lib/git-sync/platforms";
 import { downloadBlob } from "$lib/utils/export";
 import { createTestLayout, createTestRack } from "./factories";
 
@@ -144,6 +147,8 @@ function createFakeGitHub() {
     failure: null as (() => Response | Promise<Response>) | null,
     /** Runs just before a write is applied, to simulate a race. */
     beforeWrite: null as (() => void) | null,
+    /** Runs while a read is on its way. */
+    duringRead: null as (() => void | Promise<unknown>) | null,
     /** Someone else commits to the file. */
     commit(content: string) {
       github.file = { content, sha: `sha-${++version}` };
@@ -152,6 +157,12 @@ function createFakeGitHub() {
       if (github.failure) return github.failure();
       if (new Headers(init.headers).get("Authorization") !== `Bearer ${TOKEN}`)
         return json(401, { message: "Bad credentials" });
+      const repo =
+        /^https:\/\/(api\.github\.com|ghe\.example\/api\/v3)\/repos\/me\/homelab\//;
+      const resource = url.replace(repo, "");
+      const isBlob = resource === `git/blobs/${github.file?.sha}`;
+      if (resource !== "contents/racks/main.yaml" && !isBlob)
+        return json(404, { message: "Not Found" });
 
       if (init.method === "PUT") {
         github.beforeWrite?.();
@@ -162,10 +173,12 @@ function createFakeGitHub() {
         github.commit(Buffer.from(body.content, "base64").toString("utf8"));
         return json(200, { content: { sha: github.file!.sha } });
       }
+      const duringRead = github.duringRead;
+      github.duringRead = null;
+      await duringRead?.();
       if (!github.file) return json(404, { message: "Not Found" });
       const { content, sha } = github.file;
-      if (url.endsWith(`/git/blobs/${sha}`))
-        return json(200, { content: toBase64(content) });
+      if (isBlob) return json(200, { content: toBase64(content) });
       return json(200, {
         type: "file",
         sha,
@@ -203,6 +216,7 @@ describe("git sync", () => {
     sessionStorage.clear();
     resetLayoutStore();
     resetToastStore();
+    resetUIStore();
     dialogStore.close();
     vi.mocked(downloadBlob).mockClear();
     github = createFakeGitHub();
@@ -313,6 +327,115 @@ describe("git sync", () => {
     await waitFor(() => expect(layoutStore.racks[0]?.name).toBe("Basement"));
   });
 
+  it("confirms before loading over an undone change", async () => {
+    layoutStore.updateRackRecorded(layoutStore.racks[0]!.id, { name: "Two" });
+    await saveToGit();
+    layoutStore.undo();
+
+    await loadFromGit();
+
+    expect(dialogStore.isOpen("gitReplace")).toBe(true);
+    expect(layoutStore.racks[0]?.name).toBe("Basement");
+  });
+
+  it("does not count an undo made during the save as saved", async () => {
+    layoutStore.updateRackRecorded(layoutStore.racks[0]!.id, { name: "Two" });
+    github.beforeWrite = () => layoutStore.undo();
+
+    await saveToGit();
+
+    expect(github.file?.content).toContain("Two");
+    expect(layoutStore.changesSinceExport).toBeGreaterThan(0);
+  });
+
+  it("keeps an edit made while the file is loading", async () => {
+    await saveToGit();
+    github.duringRead = () => editLayout("Edited meanwhile");
+
+    await loadFromGit();
+
+    expect(layoutStore.racks[0]?.name).toBe("Edited meanwhile");
+    expect(toastMessages()).toContainEqual(
+      expect.stringMatching(/changed while loading/),
+    );
+  });
+
+  it("gives way to a file opened while Git is still loading", async () => {
+    await saveToGit();
+    const local = github.file!.content.replaceAll("Basement", "Local file");
+    github.duringRead = () => loadFromFile(new File([local], "local.yaml"));
+
+    await loadFromGit();
+
+    expect(layoutStore.layout.name).toBe("Local file");
+  });
+
+  it("asks before overwriting what another tab saved", async () => {
+    await saveToGit();
+    editLayout("Mine");
+    github.commit("from the other tab");
+    // The other tab records its save in the storage both tabs share.
+    const key = "Rackula:git-sync:bases";
+    const bases = JSON.parse(localStorage.getItem(key)!);
+    Object.assign(bases[LAYOUT_ID], {
+      sha: github.file!.sha,
+      tabId: "other-tab",
+      savedAt: Date.now(),
+    });
+    localStorage.setItem(key, JSON.stringify(bases));
+
+    await saveToGit();
+
+    expect(dialogStore.isOpen("gitConflict")).toBe(true);
+    expect(github.file?.content).toBe("from the other tab");
+  });
+
+  it("remembers the synced version after a reload", async () => {
+    await saveToGit();
+    const key = "Rackula:git-sync:bases";
+    const bases = JSON.parse(localStorage.getItem(key)!);
+    Object.assign(bases[LAYOUT_ID], {
+      tabId: "this-tab-before-the-reload",
+      savedAt: performance.timeOrigin - 1000,
+    });
+    localStorage.setItem(key, JSON.stringify(bases));
+    editLayout("Mine");
+
+    await saveToGit();
+
+    expect(github.file?.content).toContain("Mine");
+  });
+
+  it("does not replace a read-only layout from the conflict dialog", async () => {
+    render(GitSyncDialogs);
+    await saveToGit();
+    github.commit(github.file!.content.replaceAll("Basement", "Theirs"));
+    layoutStore.setLayoutName("Mine");
+    layoutStore.markExported();
+    await saveToGit();
+    getUIStore().setReadOnly(true);
+
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Load Git version" }),
+    );
+
+    await waitFor(() =>
+      expect(toastMessages()).toContainEqual(
+        expect.stringMatching(/read-only/),
+      ),
+    );
+    expect(layoutStore.layout.name).toBe("Mine");
+  });
+
+  it("says so when a git operation is still running", async () => {
+    const first = saveToGit();
+    await saveToGit();
+    expect(toastMessages()).toContainEqual(
+      expect.stringMatching(/still running/),
+    );
+    await first;
+  });
+
   it("keeps the open layout when the remote file is not a layout", async () => {
     github.commit("just: some yaml");
 
@@ -352,6 +475,9 @@ describe("git sync", () => {
 
     await fireEvent.input(await screen.findByLabelText("Repository"), {
       target: { value: "https://github.com/me/homelab" },
+    });
+    await fireEvent.input(screen.getByLabelText("File path"), {
+      target: { value: GITHUB.path },
     });
     await fireEvent.input(screen.getByLabelText("Access token"), {
       target: { value: TOKEN },
@@ -516,6 +642,45 @@ describe("git sync", () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(dialogStore.isOpen("gitSettings")).toBe(true);
   });
+
+  it("warns before a token is sent over http", async () => {
+    render(GitSyncDialogs);
+    openGitSettings();
+    await fireEvent.change(await screen.findByLabelText("Platform"), {
+      target: { value: "forgejo" },
+    });
+    const address = screen.getByLabelText("Server address");
+    expect(screen.queryByText(/not encrypted/)).toBeNull();
+
+    await fireEvent.input(address, { target: { value: "http://git.lan" } });
+    expect(screen.getByText(/not encrypted/)).toBeInTheDocument();
+
+    await fireEvent.input(address, {
+      target: { value: "http://localhost:3000" },
+    });
+    expect(screen.queryByText(/not encrypted/)).toBeNull();
+  });
+
+  it.each(["https://Git.Homelab.example:443", "https://git.homelab.example/"])(
+    "accepts a server the policy lists as %s",
+    (source) => {
+      const policy = document.createElement("meta");
+      policy.httpEquiv = "Content-Security-Policy";
+      policy.content = `connect-src 'self' ${source};`;
+      document.head.append(policy);
+      try {
+        const platform = "forgejo";
+        expect(
+          isServerAllowed({ platform, baseUrl: "https://git.homelab.example" }),
+        ).toBe(true);
+        expect(
+          isServerAllowed({ platform, baseUrl: "https://evil.example" }),
+        ).toBe(false);
+      } finally {
+        policy.remove();
+      }
+    },
+  );
 
   it("explains a server that the security policy does not allow", async () => {
     const policy = document.createElement("meta");

@@ -6,6 +6,7 @@
  * in long-lived storage. It is stored with the server it was entered for and
  * never handed out for another one.
  */
+import { getTabId } from "$lib/storage";
 import {
   safeGetItem,
   safeRemoveItem,
@@ -35,6 +36,8 @@ export interface GitSyncSettings extends GitServer {
 /** The remote version a layout was last saved to or loaded from. */
 interface SyncBase extends GitSyncSettings {
   sha: string;
+  tabId: string;
+  savedAt: number;
 }
 
 function isPlatform(value: unknown): value is GitPlatform {
@@ -153,7 +156,13 @@ export function forgetGitToken(): void {
   safeRemoveItem(TOKEN_KEY, "session");
 }
 
-/** The sha this layout was last synced with at this repository and path. */
+/**
+ * The sha this layout was last synced with at this repository and path.
+ *
+ * Browser tabs share this storage but not their open layouts. A version another
+ * tab synced after this page loaded is not what this tab's layout is based on,
+ * so it does not count.
+ */
 export function loadSyncBase(
   layoutId: string,
   settings: GitSyncSettings,
@@ -165,7 +174,10 @@ export function loadSyncBase(
     base.baseUrl === settings.baseUrl &&
     base.repo === settings.repo &&
     base.path === settings.path &&
-    typeof base.sha === "string"
+    typeof base.sha === "string" &&
+    (base.tabId === getTabId() ||
+      (typeof base.savedAt === "number" &&
+        base.savedAt < performance.timeOrigin))
     ? base.sha
     : null;
 }
@@ -175,7 +187,12 @@ export function saveSyncBase(
   settings: GitSyncSettings,
   sha: string,
 ): void {
-  const base: SyncBase = { ...settings, sha };
+  const base: SyncBase = {
+    ...settings,
+    sha,
+    tabId: getTabId(),
+    savedAt: Date.now(),
+  };
   safeSetItem(
     BASES_KEY,
     JSON.stringify({ ...readJson(BASES_KEY), [layoutId]: base }),

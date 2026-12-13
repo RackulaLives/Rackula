@@ -55,6 +55,12 @@
 
   const info = $derived(PLATFORMS[platform]);
   const validBaseUrl = $derived(parseBaseUrl(baseUrl));
+  const sendsTokenInClear = $derived(
+    validBaseUrl?.startsWith("http:") === true &&
+      !["localhost", "127.0.0.1", "[::1]"].includes(
+        new URL(validBaseUrl).hostname,
+      ),
+  );
   const hasToken = $derived.by(() => {
     void tokenVersion;
     return (
@@ -205,10 +211,20 @@
           autocapitalize="off"
           spellcheck="false"
           aria-invalid={baseUrlError !== ""}
-          aria-describedby={baseUrlError ? "git-base-url-error" : undefined}
+          aria-describedby={baseUrlError
+            ? "git-base-url-error"
+            : sendsTokenInClear
+              ? "git-base-url-hint"
+              : undefined}
         />
         {#if baseUrlError}
           <span class="error" id="git-base-url-error">{baseUrlError}</span>
+        {/if}
+        {#if sendsTokenInClear}
+          <span class="hint" id="git-base-url-hint">
+            This connection is not encrypted. Anyone on the network can read the
+            access token. Use https if the server supports it.
+          </span>
         {/if}
       </div>
     {/if}
