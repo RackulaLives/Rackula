@@ -9,6 +9,10 @@ import { dialogStore } from "$lib/stores/dialogs.svelte";
 import { getLayoutStore, resetLayoutStore } from "$lib/stores/layout.svelte";
 import { getToastStore, resetToastStore } from "$lib/stores/toast.svelte";
 import { getUIStore, resetUIStore } from "$lib/stores/ui.svelte";
+import {
+  getWorkspaceStore,
+  resetWorkspaceStore,
+} from "$lib/stores/workspace.svelte";
 import { loadFromFile } from "$lib/storage";
 import {
   loadFromGit,
@@ -214,6 +218,7 @@ describe("git sync", () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
+    resetWorkspaceStore();
     resetLayoutStore();
     resetToastStore();
     resetUIStore();
@@ -345,6 +350,20 @@ describe("git sync", () => {
     await saveToGit();
 
     expect(github.file?.content).toContain("Two");
+    expect(layoutStore.changesSinceExport).toBeGreaterThan(0);
+  });
+
+  it("does not count another open copy of the layout as saved", async () => {
+    editLayout("Saved copy");
+    const { layout, revision } = layoutStore;
+    github.beforeWrite = () => {
+      getWorkspaceStore().openTab({ ...layout, name: "Other copy" });
+      while (layoutStore.revision < revision) layoutStore.markDirty();
+    };
+
+    await saveToGit();
+
+    expect(layoutStore.layout.name).toBe("Other copy");
     expect(layoutStore.changesSinceExport).toBeGreaterThan(0);
   });
 
@@ -652,8 +671,14 @@ describe("git sync", () => {
     const address = screen.getByLabelText("Server address");
     expect(screen.queryByText(/not encrypted/)).toBeNull();
 
+    await fireEvent.input(address, { target: { value: "not an address" } });
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Save settings" }),
+    );
     await fireEvent.input(address, { target: { value: "http://git.lan" } });
-    expect(screen.getByText(/not encrypted/)).toBeInTheDocument();
+    expect(address).toHaveAccessibleDescription(
+      /Enter an address.*not encrypted/,
+    );
 
     await fireEvent.input(address, {
       target: { value: "http://localhost:3000" },

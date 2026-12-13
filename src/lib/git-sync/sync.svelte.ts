@@ -10,6 +10,7 @@ import { getLayoutStore } from "$lib/stores/layout.svelte";
 import { getImageStore } from "$lib/stores/images.svelte";
 import { getToastStore } from "$lib/stores/toast.svelte";
 import { getUIStore } from "$lib/stores/ui.svelte";
+import { getWorkspaceStore } from "$lib/stores/workspace.svelte";
 import { dialogStore } from "$lib/stores/dialogs.svelte";
 import { beginLoad, loadFromFile } from "$lib/storage";
 import { buildStandaloneYaml, LayoutTooLargeError } from "$lib/utils/archive";
@@ -100,11 +101,11 @@ async function withConnection(
 
 /** Returns a check whether the layout open now is still open and unedited. */
 function watchOpenLayout(): () => boolean {
-  const layoutStore = getLayoutStore();
-  const id = layoutStore.layout.metadata?.id;
-  const { revision } = layoutStore;
-  return () =>
-    layoutStore.layout.metadata?.id === id && layoutStore.revision === revision;
+  const workspace = getWorkspaceStore();
+  // The tab's own store: two tabs can hold copies of the same layout.
+  const store = workspace.activeStore;
+  const { revision } = store;
+  return () => workspace.activeStore === store && store.revision === revision;
 }
 
 function showConflict(remote: RemoteFile): void {

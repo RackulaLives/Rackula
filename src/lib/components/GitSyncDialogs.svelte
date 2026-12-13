@@ -211,11 +211,12 @@
           autocapitalize="off"
           spellcheck="false"
           aria-invalid={baseUrlError !== ""}
-          aria-describedby={baseUrlError
-            ? "git-base-url-error"
-            : sendsTokenInClear
-              ? "git-base-url-hint"
-              : undefined}
+          aria-describedby={[
+            baseUrlError && "git-base-url-error",
+            sendsTokenInClear && "git-base-url-hint",
+          ]
+            .filter(Boolean)
+            .join(" ") || undefined}
         />
         {#if baseUrlError}
           <span class="error" id="git-base-url-error">{baseUrlError}</span>
