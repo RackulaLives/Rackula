@@ -15,6 +15,8 @@ import {
   createTestRack,
   createTestDevice,
   createTestDeviceType,
+  createTestContainerType,
+  createTestContainerChild,
 } from "./factories";
 
 const FRONT_URL = "https://example.test/mini-pc-front.png";
@@ -102,6 +104,52 @@ describe("Rear-mounted half-depth device image (#3563)", () => {
     });
     expect(screen.getByTestId("device-image").getAttribute("href")).toBe(
       "https://example.test/server-rear.png",
+    );
+  });
+
+  it("rear-mounted half-depth container shows its child's front image", () => {
+    const containerType = createTestContainerType({
+      slug: "shelf",
+      u_height: 2,
+      is_full_depth: false,
+    });
+    const childType = createTestDeviceType({
+      slug: "mini-pc",
+      model: "Mini PC",
+      u_height: 1,
+      is_full_depth: false,
+    });
+    getImageStore().setDeviceImage("mini-pc", "front", {
+      url: FRONT_URL,
+      filename: "mini-pc-front.png",
+    });
+    const rack = createTestRack({
+      devices: [
+        createTestDevice({
+          id: "shelf-1",
+          device_type: "shelf",
+          position: 5,
+          face: "rear",
+        }),
+        createTestContainerChild({
+          device_type: "mini-pc",
+          container_id: "shelf-1",
+          slot_id: "slot-left",
+          face: "rear",
+        }),
+      ],
+    });
+    render(Rack, {
+      props: {
+        rack,
+        deviceLibrary: [containerType, childType],
+        selected: false,
+        faceFilter: "rear",
+        displayMode: "image",
+      },
+    });
+    expect(screen.getByTestId("child-device-image").getAttribute("href")).toBe(
+      FRONT_URL,
     );
   });
 });

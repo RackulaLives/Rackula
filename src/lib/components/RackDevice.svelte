@@ -190,8 +190,9 @@
   // The physical face currently in view.
   const currentFace = $derived(rackView === "rear" ? "rear" : "front");
 
-  // The device face whose image is visible. A half-depth device mounted on the
-  // rear faces the back of the rack, so the rear view shows its front (#3563).
+  // The device face whose image is visible, for the device and its container
+  // children. A half-depth device mounted on the rear faces the back of the
+  // rack, so the rear view shows its front (#3563).
   const imageFace = $derived(
     device.is_full_depth === false && mountedFace === "rear"
       ? currentFace === "rear"
@@ -412,13 +413,13 @@
     if (!isImageMode) return null;
     const layoutId = layoutStore.layout.metadata?.id;
     const override = layoutId
-      ? imageStore.getImageUrl(placementKey(layoutId, child.id), currentFace)
+      ? imageStore.getImageUrl(placementKey(layoutId, child.id), imageFace)
       : undefined;
     if (override) return override;
     const referencesOverride =
-      currentFace === "rear" ? !!child.rear_image : !!child.front_image;
+      imageFace === "rear" ? !!child.rear_image : !!child.front_image;
     if (referencesOverride) return null;
-    return imageStore.getImageUrl(childType.slug, currentFace) ?? null;
+    return imageStore.getImageUrl(childType.slug, imageFace) ?? null;
   }
 
   // Slot display name for a container child, falling back to the raw slot id
