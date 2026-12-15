@@ -49,6 +49,16 @@ describe("language store", () => {
     expect(getLanguage()).toBe("de");
   });
 
+  it("falls back to English when navigator is unavailable", () => {
+    vi.stubGlobal("navigator", undefined);
+    try {
+      expect(() => resetLanguageStore()).not.toThrow();
+      expect(getLanguage()).toBe("en");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("falls back to English for an unsupported browser language", () => {
     mockBrowserLanguage("ja-JP");
     resetLanguageStore();
