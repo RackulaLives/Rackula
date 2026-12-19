@@ -352,6 +352,53 @@ describe("load-pipeline", () => {
       );
     });
 
+    it("warns about an unnamed failure alongside a named face failure", async () => {
+      vi.mocked(eagerFetchServerImages).mockResolvedValue({
+        images: new Map(),
+        failedImagesCount: 2,
+        failedKeys: [placementKey(layoutId, deviceId)],
+      });
+      const layout = layoutWithImage();
+      layoutStore.loadLayout(layout);
+
+      await loadWorkingCopyServerImages(layout);
+
+      expect(toastStore.toasts).toContainEqual(
+        expect.objectContaining({
+          message: 'Front image for "Synology NAS" failed to load',
+        }),
+      );
+      expect(toastStore.toasts).toContainEqual(
+        expect.objectContaining({
+          message: "Layout loaded with 1 image that couldn't be read",
+        }),
+      );
+    });
+
+    it("lets a fetched device-type face replace a bundled image on the same slug", async () => {
+      const front = { dataUrl: "data:image/png;base64,AA==", filename: "f" };
+      vi.mocked(eagerFetchServerImages).mockResolvedValue({
+        images: new Map([["test-device", { front }]]),
+        failedImagesCount: 0,
+        failedKeys: [],
+      });
+      mockImageStore.hasImage.mockReturnValue(true);
+      mockImageStore.getDeviceImage.mockReturnValue({
+        url: "/bundled.png",
+        isBundled: true,
+      });
+      const layout = layoutWithImage();
+      layoutStore.loadLayout(layout);
+
+      await loadWorkingCopyServerImages(layout);
+
+      expect(mockImageStore.setDeviceImage).toHaveBeenCalledWith(
+        "test-device",
+        "front",
+        front,
+      );
+    });
+
     it("drops the result when another layout was opened during the fetch", async () => {
       const key = placementKey(layoutId, deviceId);
       const front = { dataUrl: "data:image/png;base64,AA==", filename: "f" };

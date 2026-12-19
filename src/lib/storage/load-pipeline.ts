@@ -119,17 +119,38 @@ export function finalizeLayoutLoad(
   });
 
   // Show status toast. Prefer a per-device, per-face warning naming the device
-  // and face; fall back to the generic count when no key resolves to a device.
-  const failureMessages = resolveImageFailureMessages(failedKeys, layout);
+  // and face, plus a count warning for failures no name covers.
+  const failureMessages = imageFailureMessages(
+    failedKeys,
+    failedImagesCount,
+    layout,
+  );
   if (failureMessages.length > 0) {
     for (const failureMessage of failureMessages) {
       toastStore.showToast(failureMessage, "warning");
     }
-  } else if (failedImagesCount > 0) {
-    toastStore.showToast(failedCountMessage(failedImagesCount), "warning");
   } else if (successMessage !== null) {
     toastStore.showToast(successMessage, "success");
   }
+}
+
+/**
+ * Warnings for a load's image failures: one per device or type a key names,
+ * plus a count warning for failures that name no key (a failed asset listing).
+ * When no key resolves to anything, the whole count is reported instead.
+ */
+function imageFailureMessages(
+  failedKeys: string[],
+  failedImagesCount: number,
+  layout: Layout,
+): string[] {
+  const messages = resolveImageFailureMessages(failedKeys, layout);
+  if (messages.length === 0) {
+    return failedImagesCount > 0 ? [failedCountMessage(failedImagesCount)] : [];
+  }
+  const unnamed = failedImagesCount - failedKeys.length;
+  if (unnamed > 0) messages.push(failedCountMessage(unnamed));
+  return messages;
 }
 
 function failedCountMessage(count: number): string {
@@ -181,31 +202,35 @@ export async function loadWorkingCopyServerImages(
     for (const [key, deviceImages] of images) {
       const device = currentDevices.get(key);
       const isCurrentType = currentTypeSlugs.has(key);
+      // Keep a face the user set during the fetch. A bundled default on the
+      // same slug is not the user's, so a fetched type face replaces it, as a
+      // server load does.
+      const isFree = (face: "front" | "rear") =>
+        !imageStore.hasImage(key, face) ||
+        (isCurrentType && imageStore.getDeviceImage(key, face)?.isBundled);
       if (
         deviceImages.front &&
         (device?.front_image || isCurrentType) &&
-        !imageStore.hasImage(key, "front")
+        isFree("front")
       ) {
         imageStore.setDeviceImage(key, "front", deviceImages.front);
       }
       if (
         deviceImages.rear &&
         (device?.rear_image || isCurrentType) &&
-        !imageStore.hasImage(key, "rear")
+        isFree("rear")
       ) {
         imageStore.setDeviceImage(key, "rear", deviceImages.rear);
       }
     }
 
-    // A failure that names no device (a failed asset listing) still warns,
-    // with the generic count, as a server load does.
     const toastStore = getToastStore();
-    const failureMessages = resolveImageFailureMessages(failedKeys, layout);
-    for (const message of failureMessages) {
+    for (const message of imageFailureMessages(
+      failedKeys,
+      failedImagesCount,
+      layout,
+    )) {
       toastStore.showToast(message, "warning");
-    }
-    if (failureMessages.length === 0 && failedImagesCount > 0) {
-      toastStore.showToast(failedCountMessage(failedImagesCount), "warning");
     }
   } catch (error) {
     layoutDebug.state("working copy image load failed: %O", error);
