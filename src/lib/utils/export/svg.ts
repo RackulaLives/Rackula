@@ -10,7 +10,7 @@ import type {
   DeviceCategory,
   DeviceRotation,
 } from "$lib/types";
-import type { ImageStoreMap } from "$lib/types/images";
+import type { DeviceImageData, ImageStoreMap } from "$lib/types/images";
 import { placementKey } from "$lib/utils/placement-key";
 import { getBlockedSlots } from "../blocked-slots";
 import { effectiveFace } from "$lib/utils/effective-face";
@@ -34,6 +34,10 @@ import {
   orientDeviceType,
 } from "$lib/utils/device-width";
 import { getChildYInSlot } from "$lib/utils/slot-geometry";
+import {
+  imageFaceOrder,
+  resolvePlacementImage,
+} from "$lib/utils/placement-image";
 import { slotLayout } from "$lib/utils/slot-layout";
 
 // Aliases for export context (export uses hidden padding since view labels show rack name)
@@ -979,20 +983,30 @@ export function generateExportSVG(
       deviceRect.setAttribute("ry", "2");
       rackGroup.appendChild(deviceRect);
 
-      // Check if we should show an image
+      // Check if we should show an image. Same lookup as the canvas
+      // (resolvePlacementImage): placement image wins per face, else the
+      // device-type image, and a rear-mounted half-depth device shows its front
+      // from the rear and falls back to the face in view.
       const face = faceFilter === "rear" ? "rear" : "front";
-      // Placement image wins per face, else fall back to the device-type image
-      // (mirrors RackDevice.svelte). Per-face so a front-only placement still
-      // inherits the device-type rear image.
       const placementImages = images?.get(
         layoutId
           ? placementKey(layoutId, placedDevice.id)
           : `placement-${placedDevice.id}`,
       );
       const slugImages = images?.get(device.slug);
-      const deviceImage = placementImages?.[face] ?? slugImages?.[face];
       // Support both URL-based (bundled) and dataUrl-based (user upload) images
-      const imageUrl = deviceImage?.url ?? deviceImage?.dataUrl;
+      const faceUrls = (data: DeviceImageData | undefined) => ({
+        front: data?.front?.url ?? data?.front?.dataUrl,
+        rear: data?.rear?.url ?? data?.rear?.dataUrl,
+      });
+      const resolved = resolvePlacementImage(
+        imageFaceOrder(face, placedDevice.face, device.is_full_depth),
+        {
+          placement: faceUrls(placementImages),
+          deviceType: faceUrls(slugImages),
+        },
+      );
+      const imageUrl = resolved.kind === "image" ? resolved.url : undefined;
       const isImageMode =
         displayMode === "image" || displayMode === "image-label";
       const showImage = isImageMode && imageUrl;

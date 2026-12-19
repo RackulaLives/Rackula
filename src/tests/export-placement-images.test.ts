@@ -165,3 +165,63 @@ describe("device label over an export image (#3542)", () => {
     );
   });
 });
+
+describe("rear-mounted half-depth export images (#3563)", () => {
+  const SLUG_FRONT = "data:image/png;base64,SLUGFRONT";
+  const PLACEMENT_REAR = "data:image/png;base64,PLACEMENTREAR";
+
+  function exportHalfDepthRear(
+    images: ImageStoreMap,
+    exportView: "rear" | "both",
+  ): string[] {
+    const deviceType = createTestDeviceType({
+      slug: "mini-pc",
+      u_height: 1,
+      is_full_depth: false,
+    });
+    const placed = createTestDevice({
+      id: "dev-1",
+      device_type: "mini-pc",
+      position: 5,
+      face: "rear",
+    });
+    const rack = createTestRack({ devices: [placed] });
+    return imageHrefs(
+      generateExportSVG(
+        [rack],
+        [deviceType],
+        { ...baseOptions, exportView },
+        images,
+      ),
+    );
+  }
+
+  it("rear view exports the front image of a rear-mounted half-depth device", () => {
+    const images: ImageStoreMap = new Map();
+    images.set("mini-pc", {
+      front: { dataUrl: SLUG_FRONT, filename: "front.png" },
+    });
+    expect(exportHalfDepthRear(images, "rear")).toContain(SLUG_FRONT);
+  });
+
+  it("keeps a workaround placement rear image", () => {
+    const images: ImageStoreMap = new Map();
+    images.set("placement-dev-1", {
+      rear: { dataUrl: PLACEMENT_REAR, filename: "rear.png" },
+    });
+    images.set("mini-pc", {
+      front: { dataUrl: SLUG_FRONT, filename: "front.png" },
+    });
+    const hrefs = exportHalfDepthRear(images, "rear");
+    expect(hrefs).toContain(PLACEMENT_REAR);
+    expect(hrefs).not.toContain(SLUG_FRONT);
+  });
+
+  it("both view uses the flipped face for the rear half", () => {
+    const images: ImageStoreMap = new Map();
+    images.set("mini-pc", {
+      front: { dataUrl: SLUG_FRONT, filename: "front.png" },
+    });
+    expect(exportHalfDepthRear(images, "both")).toContain(SLUG_FRONT);
+  });
+});
