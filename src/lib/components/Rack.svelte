@@ -620,6 +620,7 @@
               nominalRackWidth={rack.width}
               {displayMode}
               rackView={effectiveFaceFilter}
+              mountedFace={placedDevice.face}
               {showLabelsOnImages}
               showNameLabels={canvasStore.lodTier === "full"}
               placedDeviceName={placedDevice.name}
