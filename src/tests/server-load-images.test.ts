@@ -78,7 +78,10 @@ describe("eagerFetchServerImages: custom device-type faces", () => {
     const { faceGets } = stubAssetApi([
       { deviceSlug: "server-1u", face: "front" },
     ]);
-    const layout = createTestLayout({ metadata: { id: LAYOUT_ID } });
+    const layout = createTestLayout({
+      metadata: { id: LAYOUT_ID },
+      device_types: [createTestDeviceType("other-type")],
+    });
 
     const { images } = await eagerFetchServerImages(
       layout,
