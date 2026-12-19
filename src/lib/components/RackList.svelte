@@ -264,12 +264,12 @@
             </span>
             <span class="rack-info">
               <span class="rack-name">{group.name ?? "Bayed Rack"}</span>
-              <span class="rack-meta"
-                >{firstRack?.height ?? "?"}U · {bayCount}-bay · {deviceCount} device{deviceCount !==
+              <span class="rack-meta">
+                {firstRack?.height ?? "?"}U · {bayCount}-bay · {deviceCount} device{deviceCount !==
                 1
                   ? "s"
-                  : ""}</span
-              >
+                  : ""}
+              </span>
             </span>
             <button
               type="button"
@@ -327,11 +327,11 @@
             </span>
             <span class="rack-info">
               <span class="rack-name">{rack.name}</span>
-              <span class="rack-meta"
-                >{rack.height}U · {deviceCount} device{deviceCount !== 1
+              <span class="rack-meta">
+                {rack.height}U · {deviceCount} device{deviceCount !== 1
                   ? "s"
-                  : ""}</span
-              >
+                  : ""}
+              </span>
             </span>
             <button
               type="button"

@@ -73,9 +73,9 @@
           open = false;
         }}
       >
-        <span class="context-menu-label"
-          >{isFavourite ? "Unpin from top" : "Pin to top"}</span
-        >
+        <span class="context-menu-label">
+          {isFavourite ? "Unpin from top" : "Pin to top"}
+        </span>
       </ContextMenu.Item>
 
       {#if canDelete}

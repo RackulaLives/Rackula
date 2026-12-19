@@ -322,9 +322,9 @@
       </div>
       <div class="info-row">
         <span class="info-label">Category</span>
-        <span class="info-value"
-          >{getCategoryDisplayName(deviceType.category)}</span
-        >
+        <span class="info-value">
+          {getCategoryDisplayName(deviceType.category)}
+        </span>
       </div>
       <div class="info-row">
         <span class="info-label">Position</span>

@@ -620,6 +620,7 @@
               nominalRackWidth={rack.width}
               {displayMode}
               rackView={effectiveFaceFilter}
+              mountedFace={placedDevice.face}
               {showLabelsOnImages}
               showNameLabels={canvasStore.lodTier === "full"}
               placedDeviceName={placedDevice.name}
@@ -681,8 +682,10 @@
           <tspan
             x={RACK_WIDTH / 2}
             dy={i === 0 ? 0 : EMPTY_RACK_HINT_LINE_HEIGHT}
-            dominant-baseline="middle">{i === 0 ? "" : " "}{line}</tspan
+            dominant-baseline="middle"
           >
+            {i === 0 ? "" : " "}{line}
+          </tspan>
         {/each}
       </text>
     {/if}

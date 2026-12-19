@@ -364,9 +364,9 @@
         {#if heightError}
           <span class="error-message">{heightError}</span>
         {:else if heightMm !== undefined}
-          <span class="helper-text" data-testid="height-rack-units"
-            >Takes {uHeight}U</span
-          >
+          <span class="helper-text" data-testid="height-rack-units">
+            Takes {uHeight}U
+          </span>
         {/if}
       </div>
 
@@ -464,10 +464,10 @@
       {#if widthError}
         <span class="error-message">{widthError}</span>
       {:else}
-        <span class="helper-text"
-          >For gear that sits on a shelf or carrier. Leave empty for rack-mount
-          gear.</span
-        >
+        <span class="helper-text">
+          For gear that sits on a shelf or carrier. Leave empty for rack-mount
+          gear.
+        </span>
       {/if}
     </div>
 

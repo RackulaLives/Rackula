@@ -9,7 +9,7 @@
  */
 
 import type { Context, MiddlewareHandler } from "hono";
-import { getConnInfo } from "hono/bun";
+import { getConnInfo } from "@hono/bun";
 import { RATE_LIMIT_EXEMPT_PATHS } from "./middleware";
 import { createRateLimiter } from "./rate-limit";
 

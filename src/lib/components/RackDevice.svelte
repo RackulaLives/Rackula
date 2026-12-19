@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import type {
+    DeviceFace,
     DeviceType,
     DisplayMode,
     PlacedDevice,
@@ -75,6 +76,8 @@
     nominalRackWidth: number;
     displayMode?: DisplayMode;
     rackView?: RackView;
+    /** Face this placement is mounted on (PlacedDevice.face) */
+    mountedFace?: DeviceFace;
     showLabelsOnImages?: boolean;
     /** Render name labels; false on a zoomed-out canvas (LOD, #3367) */
     showNameLabels?: boolean;
@@ -142,6 +145,7 @@
     nominalRackWidth,
     displayMode = "label",
     rackView = "front",
+    mountedFace = "front",
     showLabelsOnImages = false,
     showNameLabels = true,
     placedDeviceName,
@@ -186,6 +190,17 @@
   // The physical face currently in view.
   const currentFace = $derived(rackView === "rear" ? "rear" : "front");
 
+  // The device face whose image is visible, for the device and its container
+  // children. A half-depth device mounted on the rear faces the back of the
+  // rack, so the rear view shows its front (#3563).
+  const imageFace = $derived(
+    device.is_full_depth === false && mountedFace === "rear"
+      ? currentFace === "rear"
+        ? "front"
+        : "rear"
+      : currentFace,
+  );
+
   // The back of a full-depth device gets a distinct treatment in the rear view.
   // Keyed on full-depth, so a rear-mounted half-depth device (whose real front
   // you see from the back) is not differentiated.
@@ -204,14 +219,14 @@
     return (
       imageStore.getImageUrl(
         placementKey(layoutId, placedDeviceId),
-        currentFace,
+        imageFace,
       ) ?? null
     );
   });
 
   // This placement references a custom image for the face in view.
   const hasImageRefForFace = $derived(
-    currentFace === "rear" ? !!rearImageRef : !!frontImageRef,
+    imageFace === "rear" ? !!rearImageRef : !!frontImageRef,
   );
 
   // Image to render for the current view.
@@ -223,7 +238,7 @@
     if (!isImageMode) return null;
     if (placementImageUrl) return placementImageUrl;
     if (hasImageRefForFace) return null;
-    return imageStore.getImageUrl(device.slug, currentFace);
+    return imageStore.getImageUrl(device.slug, imageFace);
   });
 
   // Should show image or fall back to label
@@ -241,7 +256,7 @@
   );
 
   // Accessible name for the device image, naming the device and the face shown.
-  const imageAccessibleName = $derived(`${displayName}, ${currentFace} image`);
+  const imageAccessibleName = $derived(`${displayName}, ${imageFace} image`);
 
   // Track dragging state for visual feedback
   let isDragging = $state(false);
@@ -398,13 +413,13 @@
     if (!isImageMode) return null;
     const layoutId = layoutStore.layout.metadata?.id;
     const override = layoutId
-      ? imageStore.getImageUrl(placementKey(layoutId, child.id), currentFace)
+      ? imageStore.getImageUrl(placementKey(layoutId, child.id), imageFace)
       : undefined;
     if (override) return override;
     const referencesOverride =
-      currentFace === "rear" ? !!child.rear_image : !!child.front_image;
+      imageFace === "rear" ? !!child.rear_image : !!child.front_image;
     if (referencesOverride) return null;
-    return imageStore.getImageUrl(childType.slug, currentFace) ?? null;
+    return imageStore.getImageUrl(childType.slug, imageFace) ?? null;
   }
 
   // Slot display name for a container child, falling back to the raw slot id
@@ -489,9 +504,9 @@
     // Convey the device image and the face shown: the SVG <image> has no native
     // accessible name, so the device button announces it instead.
     const imageState = showImage
-      ? `, showing ${currentFace} image`
+      ? `, showing ${imageFace} image`
       : showImagePlaceholder
-        ? `, ${currentFace} image loading`
+        ? `, ${imageFace} image loading`
         : "";
 
     // Rack-level device: standard announcement
@@ -980,6 +995,7 @@
       {#key deviceImageUrl}
         <image
           class="device-image"
+          data-testid="device-image"
           x={imageX}
           y="0"
           width={imageWidth}

@@ -446,20 +446,22 @@
     {#if hasRacks && allRacksEmpty && !hintDismissed}
       <div class="onboarding-hint" role="status" aria-live="polite">
         {#if viewportStore.isMobile}
-          <span
-            >Open the Devices tab, tap a device to arm it, then tap a rack slot
-            to place it.</span
-          >
+          <span>
+            Open the Devices tab, tap a device to arm it, then tap a rack slot
+            to place it.
+          </span>
         {:else}
-          <span
-            >Open the Devices tab on the left and drag devices into your rack.</span
-          >
+          <span>
+            Open the Devices tab on the left and drag devices into your rack.
+          </span>
         {/if}
         <button
           class="hint-dismiss"
           onclick={dismissOnboardingHint}
-          aria-label="Dismiss hint">&times;</button
+          aria-label="Dismiss hint"
         >
+          &times;
+        </button>
       </div>
     {/if}
 
