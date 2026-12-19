@@ -119,20 +119,42 @@ export function finalizeLayoutLoad(
   });
 
   // Show status toast. Prefer a per-device, per-face warning naming the device
-  // and face; fall back to the generic count when no key resolves to a device.
-  const failureMessages = resolveImageFailureMessages(failedKeys, layout);
+  // and face, plus a count warning for failures no name covers.
+  const failureMessages = imageFailureMessages(
+    failedKeys,
+    failedImagesCount,
+    layout,
+  );
   if (failureMessages.length > 0) {
     for (const failureMessage of failureMessages) {
       toastStore.showToast(failureMessage, "warning");
     }
-  } else if (failedImagesCount > 0) {
-    toastStore.showToast(
-      `Layout loaded with ${failedImagesCount} image${failedImagesCount > 1 ? "s" : ""} that couldn't be read`,
-      "warning",
-    );
   } else if (successMessage !== null) {
     toastStore.showToast(successMessage, "success");
   }
+}
+
+/**
+ * Warnings for a load's image failures: one per device or type a key names,
+ * plus a count warning for failures that name no key (a failed asset listing).
+ * When no key resolves to anything, the whole count is reported instead.
+ */
+function imageFailureMessages(
+  failedKeys: string[],
+  failedImagesCount: number,
+  layout: Layout,
+): string[] {
+  const messages = resolveImageFailureMessages(failedKeys, layout);
+  if (messages.length === 0) {
+    return failedImagesCount > 0 ? [failedCountMessage(failedImagesCount)] : [];
+  }
+  const unnamed = failedImagesCount - failedKeys.length;
+  if (unnamed > 0) messages.push(failedCountMessage(unnamed));
+  return messages;
+}
+
+function failedCountMessage(count: number): string {
+  return `Layout loaded with ${count} image${count > 1 ? "s" : ""} that couldn't be read`;
 }
 
 /**
@@ -157,11 +179,8 @@ export async function loadWorkingCopyServerImages(
   const generation = finalizeGeneration;
 
   try {
-    const { images, failedKeys } = await eagerFetchServerImages(
-      layout,
-      layoutId,
-      new Map(),
-    );
+    const { images, failedImagesCount, failedKeys } =
+      await eagerFetchServerImages(layout, layoutId, new Map());
 
     const current = getLayoutStore().layout;
     if (
@@ -176,27 +195,41 @@ export async function loadWorkingCopyServerImages(
         .flatMap((rack) => rack.devices)
         .map((device) => [placementKey(layoutId, device.id), device]),
     );
+    // A custom device-type face (keyed by slug) applies while its type is still
+    // in the layout; it has no per-face reference to check.
+    const currentTypeSlugs = new Set(current.device_types.map((dt) => dt.slug));
     const imageStore = getImageStore();
     for (const [key, deviceImages] of images) {
       const device = currentDevices.get(key);
+      const isCurrentType = currentTypeSlugs.has(key);
+      // Keep a face the user set during the fetch. A bundled default on the
+      // same slug is not the user's, so a fetched type face replaces it, as a
+      // server load does.
+      const isFree = (face: "front" | "rear") =>
+        !imageStore.hasImage(key, face) ||
+        (isCurrentType && imageStore.getDeviceImage(key, face)?.isBundled);
       if (
         deviceImages.front &&
-        device?.front_image &&
-        !imageStore.hasImage(key, "front")
+        (device?.front_image || isCurrentType) &&
+        isFree("front")
       ) {
         imageStore.setDeviceImage(key, "front", deviceImages.front);
       }
       if (
         deviceImages.rear &&
-        device?.rear_image &&
-        !imageStore.hasImage(key, "rear")
+        (device?.rear_image || isCurrentType) &&
+        isFree("rear")
       ) {
         imageStore.setDeviceImage(key, "rear", deviceImages.rear);
       }
     }
 
     const toastStore = getToastStore();
-    for (const message of resolveImageFailureMessages(failedKeys, layout)) {
+    for (const message of imageFailureMessages(
+      failedKeys,
+      failedImagesCount,
+      layout,
+    )) {
       toastStore.showToast(message, "warning");
     }
   } catch (error) {

@@ -293,6 +293,25 @@ describe("load-pipeline", () => {
       );
     });
 
+    it("puts fetched custom device-type faces into the image store", async () => {
+      const front = { dataUrl: "data:image/png;base64,AA==", filename: "f" };
+      vi.mocked(eagerFetchServerImages).mockResolvedValue({
+        images: new Map([["test-device", { front }]]),
+        failedImagesCount: 0,
+        failedKeys: [],
+      });
+      const layout = layoutWithImage();
+      layoutStore.loadLayout(layout);
+
+      await loadWorkingCopyServerImages(layout);
+
+      expect(mockImageStore.setDeviceImage).toHaveBeenCalledWith(
+        "test-device",
+        "front",
+        front,
+      );
+    });
+
     it("names the device and face when a face fails to fetch", async () => {
       vi.mocked(eagerFetchServerImages).mockResolvedValue({
         images: new Map(),
@@ -309,6 +328,74 @@ describe("load-pipeline", () => {
           message: 'Front image for "Synology NAS" failed to load',
           type: "warning",
         }),
+      );
+    });
+
+    // A failed asset listing counts as a failure but names no key, so the
+    // restore falls back to the generic count warning, as a server load does.
+    it("warns with the generic count when a failure names no key", async () => {
+      vi.mocked(eagerFetchServerImages).mockResolvedValue({
+        images: new Map(),
+        failedImagesCount: 1,
+        failedKeys: [],
+      });
+      const layout = layoutWithImage();
+      layoutStore.loadLayout(layout);
+
+      await loadWorkingCopyServerImages(layout);
+
+      expect(toastStore.toasts).toContainEqual(
+        expect.objectContaining({
+          message: "Layout loaded with 1 image that couldn't be read",
+          type: "warning",
+        }),
+      );
+    });
+
+    it("warns about an unnamed failure alongside a named face failure", async () => {
+      vi.mocked(eagerFetchServerImages).mockResolvedValue({
+        images: new Map(),
+        failedImagesCount: 2,
+        failedKeys: [placementKey(layoutId, deviceId)],
+      });
+      const layout = layoutWithImage();
+      layoutStore.loadLayout(layout);
+
+      await loadWorkingCopyServerImages(layout);
+
+      expect(toastStore.toasts).toContainEqual(
+        expect.objectContaining({
+          message: 'Front image for "Synology NAS" failed to load',
+        }),
+      );
+      expect(toastStore.toasts).toContainEqual(
+        expect.objectContaining({
+          message: "Layout loaded with 1 image that couldn't be read",
+        }),
+      );
+    });
+
+    it("lets a fetched device-type face replace a bundled image on the same slug", async () => {
+      const front = { dataUrl: "data:image/png;base64,AA==", filename: "f" };
+      vi.mocked(eagerFetchServerImages).mockResolvedValue({
+        images: new Map([["test-device", { front }]]),
+        failedImagesCount: 0,
+        failedKeys: [],
+      });
+      mockImageStore.hasImage.mockReturnValue(true);
+      mockImageStore.getDeviceImage.mockReturnValue({
+        url: "/bundled.png",
+        isBundled: true,
+      });
+      const layout = layoutWithImage();
+      layoutStore.loadLayout(layout);
+
+      await loadWorkingCopyServerImages(layout);
+
+      expect(mockImageStore.setDeviceImage).toHaveBeenCalledWith(
+        "test-device",
+        "front",
+        front,
       );
     });
 

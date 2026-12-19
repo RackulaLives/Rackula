@@ -73,9 +73,12 @@ export function resolveImageFailureMessages(
   // One message per device key (counts already de-duped repeated keys above).
   // Collect into an array, not a Set: two distinct devices that resolve to the
   // same label must each surface, or the user under-counts failed devices.
+  // A device-type slug is checked first, so a type named "Placement Router"
+  // (slug "placement-router") is not mistaken for a placement key.
+  const typeSlugs = new Set(layout.device_types.map((dt) => dt.slug));
   const messages: string[] = [];
   for (const [key, count] of counts) {
-    if (isPlacementKey(key)) {
+    if (!typeSlugs.has(key) && isPlacementKey(key)) {
       const placed = findPlacedDevice(layout, deviceIdFromPlacementKey(key));
       // Device gone from the layout: drop it rather than surface a bare UUID.
       if (!placed) continue;
