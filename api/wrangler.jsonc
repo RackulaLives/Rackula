@@ -63,7 +63,7 @@
   "alias": {
     "@node-rs/argon2": "./src/worker/argon2-stub.ts",
     "pino": "./src/worker/pino-stub.ts",
-    "hono/bun": "./src/worker/hono-bun-stub.ts",
+    "@hono/bun": "./src/worker/hono-bun-stub.ts",
     "./storage/filesystem-driver": "./src/worker/filesystem-driver-stub.ts",
   },
 
