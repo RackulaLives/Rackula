@@ -474,9 +474,11 @@ function resolveDiskFace(
 
 /**
  * Every `${deviceId}/${face}` the layout's placed devices reference, plus both
- * faces of every device type in the layout. A device-type face carries no
- * reference of its own, and its image can only be removed by deleting the type,
- * so it stays on disk for as long as the type is in the layout.
+ * faces of every device type in the layout that is stored on disk. A
+ * device-type face carries no reference of its own, and its image can only be
+ * removed by deleting the type, so it stays on disk for as long as the type is
+ * in the layout. A type whose slug is not wire-safe stays embedded and has no
+ * folder, so it must not mark a placed device's folder as referenced.
  */
 function referencedDiskFaces(layout: Layout): Set<string> {
   const referenced = new Set<string>();
@@ -485,28 +487,37 @@ function referencedDiskFaces(layout: Layout): Set<string> {
     if (device.rear_image) referenced.add(`${device.id}/rear`);
   }
   for (const deviceType of layout.device_types) {
-    for (const face of DISK_FACES) referenced.add(`${deviceType.slug}/${face}`);
+    const deviceId = diskTypeIdFor(deviceType.slug);
+    if (deviceId === null) continue;
+    for (const face of DISK_FACES) referenced.add(`${deviceId}/${face}`);
   }
   return referenced;
 }
 
+/** The wire-safe `:deviceId` segment for a device-type slug, or null. */
+function diskTypeIdFor(slug: string): string | null {
+  try {
+    return deviceTypeKeyForWire(slug);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The wire-safe `:deviceId` segment for a user image key, or null when the image
- * must stay embedded. A placement key resolves to its bare device UUID, and a
- * malformed one throws (path-traversal guard) and fails the save. A device-type
- * slug resolves only when the type is in this layout and the slug is wire-safe.
+ * must stay embedded. A device-type slug resolves only when the type is in this
+ * layout and the slug is wire-safe. It is checked first, so a type slug that
+ * starts with "placement-" (a type named "Placement Router") is not mistaken
+ * for a placement key. A placement key resolves to its bare device UUID, and a
+ * malformed one throws (path-traversal guard) and fails the save.
  */
 function diskDeviceIdFor(
   key: string,
   layoutTypeSlugs: Set<string>,
 ): string | null {
+  if (layoutTypeSlugs.has(key)) return diskTypeIdFor(key);
   if (isPlacementKey(key)) return deviceKeyForWire(key);
-  if (!layoutTypeSlugs.has(key)) return null;
-  try {
-    return deviceTypeKeyForWire(key);
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 /**

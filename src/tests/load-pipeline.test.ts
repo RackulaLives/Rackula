@@ -331,6 +331,27 @@ describe("load-pipeline", () => {
       );
     });
 
+    // A failed asset listing counts as a failure but names no key, so the
+    // restore falls back to the generic count warning, as a server load does.
+    it("warns with the generic count when a failure names no key", async () => {
+      vi.mocked(eagerFetchServerImages).mockResolvedValue({
+        images: new Map(),
+        failedImagesCount: 1,
+        failedKeys: [],
+      });
+      const layout = layoutWithImage();
+      layoutStore.loadLayout(layout);
+
+      await loadWorkingCopyServerImages(layout);
+
+      expect(toastStore.toasts).toContainEqual(
+        expect.objectContaining({
+          message: "Layout loaded with 1 image that couldn't be read",
+          type: "warning",
+        }),
+      );
+    });
+
     it("drops the result when another layout was opened during the fetch", async () => {
       const key = placementKey(layoutId, deviceId);
       const front = { dataUrl: "data:image/png;base64,AA==", filename: "f" };

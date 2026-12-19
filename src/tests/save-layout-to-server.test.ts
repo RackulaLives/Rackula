@@ -597,6 +597,69 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
     },
   );
 
+  // A custom type named "Placement Router" gets the slug "placement-router".
+  // It is a device type, not a placement key, so it must not take the
+  // placement path (which would throw and fail the whole save).
+  it("writes a device-type image whose slug starts with placement- to disk under its slug", async () => {
+    const { fetchMock, calls } = makeRoutedFetch();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await saveLayoutToServer(
+      createTestLayout({
+        metadata: { id: SERVER_UUID },
+        device_types: [createTestDeviceType("placement-router")],
+      }),
+      imageMap([["placement-router", userFace()]]),
+      null,
+    );
+
+    const assetPut = calls.find(
+      (c) =>
+        c.method === "PUT" &&
+        c.url.endsWith(`/assets/${SERVER_UUID}/placement-router/front`),
+    );
+    expect(assetPut).toBeDefined();
+    expect(yamlBodyOf(calls)).not.toContain("data:image/png;base64");
+  });
+
+  it("rejects the save for a malformed placement key that is not a device type", async () => {
+    const { fetchMock } = makeRoutedFetch();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      saveLayoutToServer(
+        createTestLayout({ metadata: { id: SERVER_UUID } }),
+        imageMap([[`placement-${SERVER_UUID}:../escape`, userFace()]]),
+        null,
+      ),
+    ).rejects.toThrow();
+  });
+
+  // A UUID-shaped type slug stays embedded, so it has no disk folder. It must
+  // not mark the matching placed-device folder as referenced.
+  it("deletes an orphaned placed-device face even when a type slug has the same UUID", async () => {
+    const { fetchMock, calls } = makeRoutedFetch({
+      listing: [{ deviceSlug: DEVICE_ID, face: "front", ext: "png", size: 16 }],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await saveLayoutToServer(
+      createTestLayout({
+        metadata: { id: SERVER_UUID },
+        device_types: [createTestDeviceType(DEVICE_ID)],
+      }),
+      imageMap([]),
+      null,
+    );
+
+    const deleted = calls
+      .filter((c) => c.method === "DELETE")
+      .map((c) => c.url);
+    expect(deleted).toEqual([
+      expect.stringMatching(`/assets/${SERVER_UUID}/${DEVICE_ID}/front$`),
+    ]);
+  });
+
   // #3404 for device types: an on-disk device-type face whose type is still in
   // the layout but whose image is not in memory (its eager fetch failed) is not
   // an orphan. Deleting it would destroy the only copy.

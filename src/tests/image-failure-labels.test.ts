@@ -140,6 +140,19 @@ describe("resolveImageFailureMessages", () => {
     expect(messages).toEqual(['An image for "bundled-thing" failed to load']);
   });
 
+  it("names a device type whose slug starts with placement- instead of dropping it", () => {
+    const layout = createTestLayout({
+      metadata: { id: LAYOUT_ID },
+      device_types: [createTestDeviceType({ slug: "placement-router" })],
+    });
+
+    const messages = resolveImageFailureMessages(["placement-router"], layout);
+
+    expect(messages).toEqual([
+      'An image for "placement-router" failed to load',
+    ]);
+  });
+
   it("de-dupes identical messages from repeated keys", () => {
     const layout = layoutWith({
       id: DEVICE_ID,

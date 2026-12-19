@@ -126,13 +126,14 @@ export function finalizeLayoutLoad(
       toastStore.showToast(failureMessage, "warning");
     }
   } else if (failedImagesCount > 0) {
-    toastStore.showToast(
-      `Layout loaded with ${failedImagesCount} image${failedImagesCount > 1 ? "s" : ""} that couldn't be read`,
-      "warning",
-    );
+    toastStore.showToast(failedCountMessage(failedImagesCount), "warning");
   } else if (successMessage !== null) {
     toastStore.showToast(successMessage, "success");
   }
+}
+
+function failedCountMessage(count: number): string {
+  return `Layout loaded with ${count} image${count > 1 ? "s" : ""} that couldn't be read`;
 }
 
 /**
@@ -157,11 +158,8 @@ export async function loadWorkingCopyServerImages(
   const generation = finalizeGeneration;
 
   try {
-    const { images, failedKeys } = await eagerFetchServerImages(
-      layout,
-      layoutId,
-      new Map(),
-    );
+    const { images, failedImagesCount, failedKeys } =
+      await eagerFetchServerImages(layout, layoutId, new Map());
 
     const current = getLayoutStore().layout;
     if (
@@ -199,9 +197,15 @@ export async function loadWorkingCopyServerImages(
       }
     }
 
+    // A failure that names no device (a failed asset listing) still warns,
+    // with the generic count, as a server load does.
     const toastStore = getToastStore();
-    for (const message of resolveImageFailureMessages(failedKeys, layout)) {
+    const failureMessages = resolveImageFailureMessages(failedKeys, layout);
+    for (const message of failureMessages) {
       toastStore.showToast(message, "warning");
+    }
+    if (failureMessages.length === 0 && failedImagesCount > 0) {
+      toastStore.showToast(failedCountMessage(failedImagesCount), "warning");
     }
   } catch (error) {
     layoutDebug.state("working copy image load failed: %O", error);
