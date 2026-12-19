@@ -15,6 +15,7 @@
     siFortinet,
     siNetgear,
     siPaloaltonetworks,
+    siJunipernetworks,
     siCisco,
     siQnap,
     siLenovo,
@@ -34,6 +35,9 @@
     beelinkPath,
     zimaPath,
     ibmPath,
+    eatonPath,
+    vertivPath,
+    kwsPath,
   } from "./customBrandIcons";
 
   interface Props {
@@ -57,6 +61,7 @@
     fortinet: siFortinet,
     netgear: siNetgear,
     paloaltonetworks: siPaloaltonetworks,
+    junipernetworks: siJunipernetworks,
     cisco: siCisco,
     qnap: siQnap,
     lenovo: siLenovo,
@@ -74,6 +79,9 @@
     beelink: { path: beelinkPath, hex: "FFFFFF" },
     zima: { path: zimaPath, hex: "FFFFFF" },
     ibm: { path: ibmPath, hex: "FFFFFF" },
+    eaton: { path: eatonPath, hex: "FFFFFF" },
+    vertiv: { path: vertivPath, hex: "FFFFFF" },
+    kws: { path: kwsPath, hex: "FFFFFF" },
   };
 
   const icon = $derived(slug ? iconMap[slug] : undefined);
