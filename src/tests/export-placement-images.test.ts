@@ -264,4 +264,50 @@ describe("rear-mounted half-depth export images (#3563)", () => {
     );
     expect(hrefs).toContain(SLUG_FRONT);
   });
+  it("a child in a full-depth container stored as rear keeps its front image in the front view", () => {
+    // The child inherits the container's stored face ("rear") and is half
+    // depth, but a full-depth container is not flipped, so neither is its child.
+    const CHILD_REAR = "data:image/png;base64,CHILDREAR";
+    const containerType = createTestContainerType({
+      slug: "chassis",
+      u_height: 2,
+      is_full_depth: true,
+    });
+    const childType = createTestDeviceType({
+      slug: "blade",
+      u_height: 1,
+      is_full_depth: false,
+    });
+    const rack = createTestRack({
+      devices: [
+        createTestDevice({
+          id: "chassis-1",
+          device_type: "chassis",
+          position: 5,
+          face: "rear",
+        }),
+        createTestContainerChild({
+          device_type: "blade",
+          container_id: "chassis-1",
+          slot_id: "slot-left",
+          face: "rear",
+        }),
+      ],
+    });
+    const images: ImageStoreMap = new Map();
+    images.set("blade", {
+      front: { dataUrl: SLUG_FRONT, filename: "front.png" },
+      rear: { dataUrl: CHILD_REAR, filename: "rear.png" },
+    });
+    const hrefs = imageHrefs(
+      generateExportSVG(
+        [rack],
+        [containerType, childType],
+        { ...baseOptions, exportView: "front" },
+        images,
+      ),
+    );
+    expect(hrefs).toContain(SLUG_FRONT);
+    expect(hrefs).not.toContain(CHILD_REAR);
+  });
 });
