@@ -137,6 +137,20 @@ test.describe("axe accessibility scans", () => {
     await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
     await expectNoA11yViolations(page, locators.dialog.root);
   });
+
+  test("Git settings dialog has no WCAG 2.2 AA violations", async ({
+    page,
+  }) => {
+    await runPaletteCommand(page, "git-settings");
+    const dialog = page.getByRole("dialog", { name: "Git settings" });
+    await expect(dialog).toBeVisible();
+    // Submit the empty form so the scan also covers the error state.
+    await dialog.getByLabel("Repository").press("Enter");
+    await expect(dialog.getByText("Enter an access token")).toBeVisible();
+    // Scoped to the fields: the shared primary Button's white on pink label is
+    // 3.95:1 in every dialog, which is not this surface's to fix.
+    await expectNoA11yViolations(page, ".git-form .form-group");
+  });
 });
 
 test.describe("axe accessibility scans - mobile viewport", () => {

@@ -679,6 +679,7 @@ All variables have sensible defaults. Only configure if you need to change somet
 | `API_HOST` | `rackula-api` | Hostname of API container (for nginx proxy) |
 | `API_PORT` | `3001` | Port of API container (for nginx proxy) |
 | `RACKULA_STORAGE_MODE` | `browser` | Frontend storage mode: `browser` or `server` (`docker-compose.persist.yml` defaults it to `server`) |
+| `RACKULA_GIT_HOSTS` | _unset_ | Your own git servers that git sync may connect to, as origins separated by spaces or commas, such as `https://git.homelab.local`. GitHub, GitLab.com, Codeberg and Gitea.com are always allowed. The git server must also allow requests from Rackula (CORS) |
 | `CORS_ORIGIN` | `http://localhost:8080` | Allowed browser origin(s) for API access (production-safe default) |
 | `RACKULA_API_WRITE_TOKEN` | _unset_ | Optional bearer token required for API `PUT`/`DELETE` |
 | `ALLOW_INSECURE_CORS` | `false` | Explicitly allow wildcard CORS in production (not recommended) |
