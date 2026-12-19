@@ -32,10 +32,12 @@
 ### Task 1: Placement image resolver
 
 **Files:**
+
 - Create: `src/lib/utils/placement-image.ts`
 - Test: `src/tests/placement-image.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `type ImageFace = "front" | "rear"`
   - `imageFaceOrder(view: ImageFace, mountedFace: DeviceFace | undefined, isFullDepth: boolean | undefined): ImageFace[]`: flipped (`isFullDepth === false && mountedFace === "rear"`) returns `[opposite(view), view]`, otherwise `[view]`.
@@ -64,52 +66,70 @@ describe("imageFaceOrder", () => {
 describe("resolvePlacementImage", () => {
   const flipped = ["front", "rear"] as const;
   it("prefers the placement image for the first face", () => {
-    expect(resolvePlacementImage([...flipped], {
-      placement: { front: "pf", rear: "pr" }, deviceType: { front: "tf" },
-    })).toEqual({ kind: "image", url: "pf", face: "front" });
+    expect(
+      resolvePlacementImage([...flipped], {
+        placement: { front: "pf", rear: "pr" },
+        deviceType: { front: "tf" },
+      }),
+    ).toEqual({ kind: "image", url: "pf", face: "front" });
   });
   it("keeps a workaround placement rear image over a device-type front image", () => {
-    expect(resolvePlacementImage([...flipped], {
-      placement: { rear: "pr" }, deviceType: { front: "tf" },
-    })).toEqual({ kind: "image", url: "pr", face: "rear" });
+    expect(
+      resolvePlacementImage([...flipped], {
+        placement: { rear: "pr" },
+        deviceType: { front: "tf" },
+      }),
+    ).toEqual({ kind: "image", url: "pr", face: "rear" });
   });
   it("shows loading when the first face's ref is set but not loaded", () => {
-    expect(resolvePlacementImage([...flipped], {
-      placement: { rear: "pr" }, placementRefs: { front: true, rear: true }, deviceType: {},
-    })).toEqual({ kind: "loading", face: "front" });
+    expect(
+      resolvePlacementImage([...flipped], {
+        placement: { rear: "pr" },
+        placementRefs: { front: true, rear: true },
+        deviceType: {},
+      }),
+    ).toEqual({ kind: "loading", face: "front" });
   });
   it("falls back to device-type images in face order", () => {
-    expect(resolvePlacementImage([...flipped], { placement: {}, deviceType: { rear: "tr" } }))
-      .toEqual({ kind: "image", url: "tr", face: "rear" });
+    expect(
+      resolvePlacementImage([...flipped], {
+        placement: {},
+        deviceType: { rear: "tr" },
+      }),
+    ).toEqual({ kind: "image", url: "tr", face: "rear" });
   });
   it("only tries the given faces", () => {
-    expect(resolvePlacementImage(["rear"], { placement: { front: "pf" }, deviceType: { front: "tf" } }))
-      .toEqual({ kind: "none", face: "rear" });
+    expect(
+      resolvePlacementImage(["rear"], {
+        placement: { front: "pf" },
+        deviceType: { front: "tf" },
+      }),
+    ).toEqual({ kind: "none", face: "rear" });
   });
 });
 ```
 
 - [ ] **Step 2: Run to verify failure**
 
-Run: `npx vitest run src/tests/placement-image.test.ts`
-Expected: FAIL, module not found.
+Run: `npx vitest run src/tests/placement-image.test.ts` Expected: FAIL, module not found.
 
 - [ ] **Step 3: Implement `src/lib/utils/placement-image.ts`** per the Interfaces block. Import `DeviceFace` from `$lib/types`.
 
 - [ ] **Step 4: Run to verify pass**
 
-Run: `npx vitest run src/tests/placement-image.test.ts`
-Expected: PASS.
+Run: `npx vitest run src/tests/placement-image.test.ts` Expected: PASS.
 
 - [ ] **Step 5: Commit** `feat: add shared placement image resolver`
 
 ### Task 2: Export uses the resolver
 
 **Files:**
+
 - Modify: `src/lib/utils/export/svg.ts` (image lookup around line 983)
 - Test: `src/tests/export-placement-images.test.ts` (add a `describe("rear-mounted half-depth (#3563)")` block, reuse `baseOptions` and `imageHrefs`)
 
 **Interfaces:**
+
 - Consumes: `imageFaceOrder`, `resolvePlacementImage` from Task 1.
 
 - [ ] **Step 1: Write the failing tests**, each with a half-depth device type (`is_full_depth: false`) placed `face: "rear"`:
@@ -119,25 +139,25 @@ Expected: PASS.
 
 - [ ] **Step 2: Run to verify failure**
 
-Run: `npx vitest run src/tests/export-placement-images.test.ts`
-Expected: the new tests FAIL, existing ones PASS.
+Run: `npx vitest run src/tests/export-placement-images.test.ts` Expected: the new tests FAIL, existing ones PASS.
 
 - [ ] **Step 3: Replace the face/lookup block** with `resolvePlacementImage(imageFaceOrder(face, placedDevice.face, device.is_full_depth), { placement, deviceType })`, building each candidate map from `placementImages`/`slugImages` as `url ?? dataUrl` per face. No `placementRefs` (export has no loading state). Render when `kind === "image"`. Update the "mirrors RackDevice.svelte" comment to name the shared helper.
 
 - [ ] **Step 4: Run to verify pass**
 
-Run: `npx vitest run src/tests/export-placement-images.test.ts src/tests/export-face-filter.test.ts src/tests/export-inline-images.test.ts`
-Expected: PASS.
+Run: `npx vitest run src/tests/export-placement-images.test.ts src/tests/export-face-filter.test.ts src/tests/export-inline-images.test.ts` Expected: PASS.
 
 - [ ] **Step 5: Commit** `fix: export rear-mounted half-depth images like the canvas`
 
 ### Task 3: Canvas uses the resolver
 
 **Files:**
+
 - Modify: `src/lib/components/RackDevice.svelte` (`imageFace`, `placementImageUrl`, `hasImageRefForFace`, `deviceImageUrl`, `showImagePlaceholder`, `imageAccessibleName`, the aria `imageState`, `getChildImageUrl`)
 - Test: `src/tests/rear-mounted-half-depth-image.test.ts`
 
 **Interfaces:**
+
 - Consumes: `imageFaceOrder`, `resolvePlacementImage`, `ResolvedImage` from Task 1.
 
 - [ ] **Step 1: Write the failing tests** in the existing file:
@@ -146,15 +166,12 @@ Expected: PASS.
 
 - [ ] **Step 2: Run to verify failure**
 
-Run: `npx vitest run src/tests/rear-mounted-half-depth-image.test.ts`
-Expected: the workaround test FAILS (href is `FRONT_URL`); the full-depth one passes already and stays as a guard.
+Run: `npx vitest run src/tests/rear-mounted-half-depth-image.test.ts` Expected: the workaround test FAILS (href is `FRONT_URL`); the full-depth one passes already and stays as a guard.
 
 - [ ] **Step 3: Rework the derivations** around one `$derived` `resolved: ResolvedImage` from `resolvePlacementImage(imageFaceOrder(currentFace, mountedFace, device.is_full_depth), { placement, placementRefs: { front: !!frontImageRef, rear: !!rearImageRef }, deviceType })`, only when `isImageMode`. Then `deviceImageUrl = resolved.kind === "image" ? resolved.url : null`, `showImagePlaceholder = resolved.kind === "loading"`, and the accessible name and aria text use `resolved.face`. Keep `isRearTreatment` on `currentFace`. `getChildImageUrl` builds the same candidates from the child's placement key, `child.front_image`/`child.rear_image` and `childType.slug`, using the container's face order. Delete the derivations this replaces.
 
 - [ ] **Step 4: Run to verify pass**
 
-Run: `npx vitest run src/tests/rear-mounted-half-depth-image.test.ts src/tests/image-failure-labels.test.ts`
-Then: `npm run test:run` and `npm run lint`
-Expected: all PASS.
+Run: `npx vitest run src/tests/rear-mounted-half-depth-image.test.ts src/tests/image-failure-labels.test.ts` Then: `npm run test:run` and `npm run lint` Expected: all PASS.
 
 - [ ] **Step 5: Commit** `fix: rear-mounted half-depth devices fall back to their other face image`
