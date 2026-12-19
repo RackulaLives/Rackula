@@ -61,9 +61,9 @@
       </nav>
     {:else}
       <div class="rack-nav">
-        <span class="rack-counter"
-          >{activeIndex + 1}/{layoutStore.racks.length}</span
-        >
+        <span class="rack-counter">
+          {activeIndex + 1}/{layoutStore.racks.length}
+        </span>
       </div>
     {/if}
   </div>

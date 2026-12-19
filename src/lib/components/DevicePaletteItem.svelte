@@ -362,21 +362,27 @@
       <span
         class="form-marker"
         title="Measured width: Mounts inside a shelf or carrier, not directly on the rails"
-        aria-label="{widthMm} mm wide device">{Math.round(widthMm)}mm</span
+        aria-label="{widthMm} mm wide device"
       >
+        {Math.round(widthMm)}mm
+      </span>
     {:else if isNarrow}
       <span
         class="form-marker"
         title="Half-width: Mounts inside a carrier, not directly on the rails"
-        aria-label="Half-width device">½W</span
+        aria-label="Half-width device"
       >
+        ½W
+      </span>
     {/if}
     {#if device.is_full_depth === false}
       <span
         class="form-marker"
         title="Half-depth: Mounts on one face only"
-        aria-label="Half-depth device">½D</span
+        aria-label="Half-depth device"
       >
+        ½D
+      </span>
     {/if}
   </span>
   <Tooltip text={isFavourite ? "Unpin device" : "Pin device"} position="left">

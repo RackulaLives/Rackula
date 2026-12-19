@@ -333,8 +333,9 @@ is_full_depth: false"
             style="border-left-color: {effectiveColour}"
           >
             <div class="preview-header">
-              <span class="preview-manufacturer">{parsedData.manufacturer}</span
-              >
+              <span class="preview-manufacturer">
+                {parsedData.manufacturer}
+              </span>
               <span class="preview-model">{parsedData.model}</span>
             </div>
 
@@ -350,9 +351,9 @@ is_full_depth: false"
               {#if parsedData.interfaces?.length}
                 <div class="detail-item">
                   <span class="detail-label">Interfaces:</span>
-                  <span class="detail-value"
-                    >{parsedData.interfaces.length}</span
-                  >
+                  <span class="detail-value">
+                    {parsedData.interfaces.length}
+                  </span>
                 </div>
               {/if}
               {#if parsedData.airflow}
@@ -400,9 +401,9 @@ is_full_depth: false"
 
           <!-- Rack Width Selection -->
           <div class="override-group">
-            <span class="group-label" id="rack-width-label"
-              >Rack Width Compatibility</span
-            >
+            <span class="group-label" id="rack-width-label">
+              Rack Width Compatibility
+            </span>
             <div
               class="rack-width-selector"
               role="radiogroup"

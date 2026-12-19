@@ -254,10 +254,11 @@
           titleGradientIds[activeGradient],
         )}
       {/if}
-      <text x="0" y="38" fill={titleGradientUrl}
-        >{#if showEnvPrefix}<tspan class="env-prefix" font-size="44">D</tspan
-          >{/if}<tspan>Rackula</tspan></text
-      >
+      <text x="0" y="38" fill={titleGradientUrl}>
+        {#if showEnvPrefix}<tspan class="env-prefix" font-size="44">
+            D
+          </tspan>{/if}<tspan>Rackula</tspan>
+      </text>
     </svg>
   {/if}
 </div>
