@@ -15,6 +15,8 @@ import {
   createTestRack,
   createTestDeviceType,
   createTestDevice,
+  createTestContainerType,
+  createTestContainerChild,
 } from "./factories";
 
 const baseOptions: ExportOptions = {
@@ -223,5 +225,43 @@ describe("rear-mounted half-depth export images (#3563)", () => {
       front: { dataUrl: SLUG_FRONT, filename: "front.png" },
     });
     expect(exportHalfDepthRear(images, "both")).toContain(SLUG_FRONT);
+  });
+  it("a child in a rear-mounted half-depth container uses the container's face", () => {
+    // The canvas takes a child's image face from its container, so the child's
+    // own stored face and depth must not change which image is exported.
+    const containerType = createTestContainerType({
+      slug: "shelf",
+      u_height: 2,
+      is_full_depth: false,
+    });
+    const childType = createTestDeviceType({ slug: "nuc", u_height: 1 });
+    const rack = createTestRack({
+      devices: [
+        createTestDevice({
+          id: "shelf-1",
+          device_type: "shelf",
+          position: 5,
+          face: "rear",
+        }),
+        createTestContainerChild({
+          device_type: "nuc",
+          container_id: "shelf-1",
+          slot_id: "slot-left",
+        }),
+      ],
+    });
+    const images: ImageStoreMap = new Map();
+    images.set("nuc", {
+      front: { dataUrl: SLUG_FRONT, filename: "front.png" },
+    });
+    const hrefs = imageHrefs(
+      generateExportSVG(
+        [rack],
+        [containerType, childType],
+        { ...baseOptions, exportView: "rear" },
+        images,
+      ),
+    );
+    expect(hrefs).toContain(SLUG_FRONT);
   });
 });
