@@ -10,7 +10,7 @@ import type {
   DeviceCategory,
   DeviceRotation,
 } from "$lib/types";
-import type { ImageStoreMap } from "$lib/types/images";
+import type { DeviceImageData, ImageStoreMap } from "$lib/types/images";
 import { placementKey } from "$lib/utils/placement-key";
 import { getBlockedSlots } from "../blocked-slots";
 import { effectiveFace } from "$lib/utils/effective-face";
@@ -34,6 +34,11 @@ import {
   orientDeviceType,
 } from "$lib/utils/device-width";
 import { getChildYInSlot } from "$lib/utils/slot-geometry";
+import {
+  imageFaceOrder,
+  resolvePlacementImage,
+  type ImageFace,
+} from "$lib/utils/placement-image";
 import { slotLayout } from "$lib/utils/slot-layout";
 
 // Aliases for export context (export uses hidden padding since view labels show rack name)
@@ -855,11 +860,19 @@ export function generateExportSVG(
       faceFilter,
       deviceLibrary,
     );
+    // Image faces follow the rail placement; its container children use the
+    // container's order, as on the canvas (RackDevice.svelte).
+    const viewFace = faceFilter === "rear" ? "rear" : "front";
     for (const placedDevice of railDevices) {
       const device = deviceLibrary.find(
         (d) => d.slug === placedDevice.device_type,
       );
       if (!device) continue;
+      const imageFaces = imageFaceOrder(
+        viewFace,
+        placedDevice.face,
+        device.is_full_depth,
+      );
 
       // Device Y position matches Rack.svelte: includes RACK_PADDING + RAIL_WIDTH offset
       // Convert position from internal units to human U
@@ -879,6 +892,7 @@ export function generateExportSVG(
         deviceY,
         fullInteriorWidth - 4,
         device.u_height * U_HEIGHT - 2,
+        imageFaces,
       );
 
       if (!device.slots?.length) continue;
@@ -922,6 +936,7 @@ export function generateExportSVG(
           deviceY + childY + childInset - 1,
           cell.width - 4,
           childHeight - 2 * childInset,
+          imageFaces,
           // The image covers the whole cell box, as on the canvas, so it keeps
           // the aspect its crop frame was shaped to.
           {
@@ -946,6 +961,7 @@ export function generateExportSVG(
       deviceY: number,
       deviceWidth: number,
       deviceHeight: number,
+      imageFaces: ImageFace[],
       imageBox: {
         x: number;
         y: number;
@@ -979,20 +995,25 @@ export function generateExportSVG(
       deviceRect.setAttribute("ry", "2");
       rackGroup.appendChild(deviceRect);
 
-      // Check if we should show an image
-      const face = faceFilter === "rear" ? "rear" : "front";
-      // Placement image wins per face, else fall back to the device-type image
-      // (mirrors RackDevice.svelte). Per-face so a front-only placement still
-      // inherits the device-type rear image.
+      // Check if we should show an image. Same lookup as the canvas
+      // (resolvePlacementImage): placement image wins per face, else the
+      // device-type image, over the faces the caller ordered.
       const placementImages = images?.get(
         layoutId
           ? placementKey(layoutId, placedDevice.id)
           : `placement-${placedDevice.id}`,
       );
       const slugImages = images?.get(device.slug);
-      const deviceImage = placementImages?.[face] ?? slugImages?.[face];
       // Support both URL-based (bundled) and dataUrl-based (user upload) images
-      const imageUrl = deviceImage?.url ?? deviceImage?.dataUrl;
+      const faceUrls = (data: DeviceImageData | undefined) => ({
+        front: data?.front?.url ?? data?.front?.dataUrl,
+        rear: data?.rear?.url ?? data?.rear?.dataUrl,
+      });
+      const resolved = resolvePlacementImage(imageFaces, {
+        placement: faceUrls(placementImages),
+        deviceType: faceUrls(slugImages),
+      });
+      const imageUrl = resolved.kind === "image" ? resolved.url : undefined;
       const isImageMode =
         displayMode === "image" || displayMode === "image-label";
       const showImage = isImageMode && imageUrl;
@@ -1026,7 +1047,7 @@ export function generateExportSVG(
         rackGroup.appendChild(clipped);
 
         // Clip the image to rounded corners
-        const clipId = `clip-${rack.id}-${placedDevice.id}-${face}`;
+        const clipId = `clip-${rack.id}-${placedDevice.id}-${viewFace}`;
         const clipPath = document.createElementNS(
           "http://www.w3.org/2000/svg",
           "clipPath",

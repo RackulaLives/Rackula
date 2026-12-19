@@ -40,6 +40,11 @@
   import { getPlacementStore } from "$lib/stores/placement.svelte";
   import { getConnectionCreationStore } from "$lib/stores/connection-creation.svelte";
   import { placementKey } from "$lib/utils/placement-key";
+  import {
+    imageFaceOrder,
+    resolvePlacementImage,
+    type ResolvedImage,
+  } from "$lib/utils/placement-image";
   import { getViewportStore } from "$lib/utils/viewport.svelte";
   import { useLongPress } from "$lib/utils/gestures";
   import { hapticTap } from "$lib/utils/haptics";
@@ -190,16 +195,38 @@
   // The physical face currently in view.
   const currentFace = $derived(rackView === "rear" ? "rear" : "front");
 
-  // The device face whose image is visible, for the device and its container
+  // Device faces to try for the image, for the device and its container
   // children. A half-depth device mounted on the rear faces the back of the
-  // rack, so the rear view shows its front (#3563).
-  const imageFace = $derived(
-    device.is_full_depth === false && mountedFace === "rear"
-      ? currentFace === "rear"
-        ? "front"
-        : "rear"
-      : currentFace,
+  // rack, so the rear view shows its front, falling back to the face in view
+  // (#3563).
+  const imageFaces = $derived(
+    imageFaceOrder(currentFace, mountedFace, device.is_full_depth),
   );
+
+  // Resolve the image for a placement: its custom image for a face wins, else
+  // the device-type image. A custom image the placement references but that is
+  // not in the store yet (loading, or failed and retrying on the next reopen)
+  // resolves to "loading", so its load state is not masked by another image.
+  function resolveImage(
+    placementId: string | undefined,
+    refs: { front?: string; rear?: string },
+    slug: string,
+  ): ResolvedImage {
+    const layoutId = layoutStore.layout.metadata?.id;
+    const key =
+      layoutId && placementId ? placementKey(layoutId, placementId) : null;
+    return resolvePlacementImage(imageFaces, {
+      placement: {
+        front: key ? imageStore.getImageUrl(key, "front") : undefined,
+        rear: key ? imageStore.getImageUrl(key, "rear") : undefined,
+      },
+      placementRefs: { front: !!refs.front, rear: !!refs.rear },
+      deviceType: {
+        front: imageStore.getImageUrl(slug, "front"),
+        rear: imageStore.getImageUrl(slug, "rear"),
+      },
+    });
+  }
 
   // The back of a full-depth device gets a distinct treatment in the rear view.
   // Keyed on full-depth, so a rear-mounted half-depth device (whose real front
@@ -208,38 +235,19 @@
     currentFace === "rear" && device.is_full_depth !== false,
   );
 
-  // The placement-specific custom image URL for the current face, if present in
-  // the store. Kept separate from the device-type fallback so that a missing or
-  // failed placement image surfaces as a placeholder instead of silently showing
-  // the device-type image in its place.
-  const placementImageUrl = $derived.by(() => {
-    if (!isImageMode || !placedDeviceId) return null;
-    const layoutId = layoutStore.layout.metadata?.id;
-    if (!layoutId) return null;
-    return (
-      imageStore.getImageUrl(
-        placementKey(layoutId, placedDeviceId),
-        imageFace,
-      ) ?? null
-    );
-  });
-
-  // This placement references a custom image for the face in view.
-  const hasImageRefForFace = $derived(
-    imageFace === "rear" ? !!rearImageRef : !!frontImageRef,
+  // Image to render for the current view (null shows a label).
+  const resolvedImage = $derived(
+    isImageMode
+      ? resolveImage(
+          placedDeviceId,
+          { front: frontImageRef, rear: rearImageRef },
+          device.slug,
+        )
+      : null,
   );
-
-  // Image to render for the current view.
-  // - If the placement references a custom image for this face, that image wins;
-  //   while it is absent (loading or failed) we render a placeholder rather than
-  //   the device-type image, so the user sees the load state of their own image.
-  // - Otherwise fall back to the device-type image (or null, which shows a label).
-  const deviceImageUrl = $derived.by(() => {
-    if (!isImageMode) return null;
-    if (placementImageUrl) return placementImageUrl;
-    if (hasImageRefForFace) return null;
-    return imageStore.getImageUrl(device.slug, imageFace);
-  });
+  const deviceImageUrl = $derived(
+    resolvedImage?.kind === "image" ? resolvedImage.url : null,
+  );
 
   // Should show image or fall back to label
   const showImage = $derived(isImageMode && deviceImageUrl);
@@ -251,9 +259,10 @@
   // The face is expected to carry an image but none is in the store yet: it is
   // still being fetched, or its fetch failed and will retry on the next reopen.
   // Show a graceful placeholder rather than a blank cell or a broken image.
-  const showImagePlaceholder = $derived(
-    isImageMode && hasImageRefForFace && !placementImageUrl,
-  );
+  const showImagePlaceholder = $derived(resolvedImage?.kind === "loading");
+
+  // The device face whose image is shown or loading.
+  const imageFace = $derived(resolvedImage?.face ?? imageFaces[0]);
 
   // Accessible name for the device image, naming the device and the face shown.
   const imageAccessibleName = $derived(`${displayName}, ${imageFace} image`);
@@ -411,15 +420,12 @@
     childType: DeviceType,
   ): string | null {
     if (!isImageMode) return null;
-    const layoutId = layoutStore.layout.metadata?.id;
-    const override = layoutId
-      ? imageStore.getImageUrl(placementKey(layoutId, child.id), imageFace)
-      : undefined;
-    if (override) return override;
-    const referencesOverride =
-      imageFace === "rear" ? !!child.rear_image : !!child.front_image;
-    if (referencesOverride) return null;
-    return imageStore.getImageUrl(childType.slug, imageFace) ?? null;
+    const resolved = resolveImage(
+      child.id,
+      { front: child.front_image, rear: child.rear_image },
+      childType.slug,
+    );
+    return resolved.kind === "image" ? resolved.url : null;
   }
 
   // Slot display name for a container child, falling back to the raw slot id
