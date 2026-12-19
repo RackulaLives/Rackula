@@ -130,8 +130,9 @@
               onchange={() => toggleDevice(deviceType.slug)}
             />
             <span class="device-name">{deviceType.name}</span>
-            <span class="device-category">({getCategoryLabel(deviceType)})</span
-            >
+            <span class="device-category">
+              ({getCategoryLabel(deviceType)})
+            </span>
           </label>
         {/each}
       </div>

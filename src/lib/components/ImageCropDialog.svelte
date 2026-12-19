@@ -422,8 +422,10 @@
         class="zoom-step"
         aria-label="Zoom out"
         disabled={!natural || zoom <= fitZoom}
-        onclick={() => zoomAtCentre(zoom / KEY_ZOOM_FACTOR)}>-</button
+        onclick={() => zoomAtCentre(zoom / KEY_ZOOM_FACTOR)}
       >
+        -
+      </button>
       <input
         type="range"
         class="zoom-slider"
@@ -442,8 +444,10 @@
         class="zoom-step"
         aria-label="Zoom in"
         disabled={!natural || zoom >= MAX_CROP_ZOOM}
-        onclick={() => zoomAtCentre(zoom * KEY_ZOOM_FACTOR)}>+</button
+        onclick={() => zoomAtCentre(zoom * KEY_ZOOM_FACTOR)}
       >
+        +
+      </button>
     </div>
 
     {#if loadError}

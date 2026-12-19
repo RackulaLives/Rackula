@@ -20,9 +20,9 @@
     {#each sections as section (section.id)}
       <Accordion.Item value={section.id} class="accordion-item">
         <Accordion.Header>
-          <Accordion.Trigger class="accordion-trigger"
-            >{section.title}</Accordion.Trigger
-          >
+          <Accordion.Trigger class="accordion-trigger">
+            {section.title}
+          </Accordion.Trigger>
         </Accordion.Header>
         <Accordion.Content class="accordion-content">
           <div class="accordion-content-inner">{section.content}</div>
