@@ -44,6 +44,8 @@ Lookup order for a flipped placement, first hit wins:
 
 The user's custom image beats the built-in device-type image (decided). On the canvas, a placement ref that is set but not loaded still yields the loading placeholder instead of falling through, at whichever step the ref is found. Non-flipped placements use steps 1 and 3 only, as today.
 
+The export has no loading state: a static file cannot show a placeholder. When a referenced custom image is missing from the export's images, the export falls through to the next candidate in the same order, as it did before this change (decided: keep the fallback). This is the one intended difference between canvas and export.
+
 ## Tests
 
 Test-first: export rear view of a rear-mounted half-depth device uses the front image; a workaround-only placement Rear Image still shows in the rear view; full-depth devices with face `rear` keep their rear image; helper unit tests for the lookup order.
