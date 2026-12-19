@@ -191,8 +191,8 @@
           {urlLength} characters
           {#if isTooLong}
             <span class="warning">
-              (too long for some browsers, download the file instead)</span
-            >
+              (too long for some browsers, download the file instead)
+            </span>
           {/if}
         </p>
       {/if}

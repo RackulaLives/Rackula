@@ -287,9 +287,9 @@
                       <span class="layout-name">
                         {item.name}
                         {#if !item.valid}
-                          <span class="error-badge" title="Corrupted file"
-                            >!</span
-                          >
+                          <span class="error-badge" title="Corrupted file">
+                            !
+                          </span>
                         {/if}
                       </span>
                       <span class="layout-meta">

@@ -821,9 +821,9 @@ This is a UI composition component. Per TDD policy ("components where the only p
                     >
                       <span class="command-item-label">{command.label}</span>
                       {#if command.shortcut}
-                        <span class="command-item-shortcut"
-                          >{command.shortcut}</span
-                        >
+                        <span class="command-item-shortcut">
+                          {command.shortcut}
+                        </span>
                       {/if}
                     </Command.Item>
                   {/each}
@@ -1068,9 +1068,9 @@ No new unit tests (UI wiring; covered by E2E in Task 9). The existing `src/tests
     onclick={() => dialogStore.open("commandPalette")}
     data-testid="btn-command-palette"
   >
-    <span class="command-pill-icon" aria-hidden="true"
-      ><IconSearch size={ICON_SIZE.sm} /></span
-    >
+    <span class="command-pill-icon" aria-hidden="true">
+      <IconSearch size={ICON_SIZE.sm} />
+    </span>
     {#if !viewportStore.isMobile}
       <span class="command-pill-text">Search or jump to...</span>
       <span class="command-pill-badge">{paletteShortcut}</span>
