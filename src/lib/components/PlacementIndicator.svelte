@@ -62,11 +62,11 @@
   >
     <div class="indicator-content">
       <span class="indicator-text">
-        Placing: <strong
-          >{device.model ?? device.slug} ({device.u_height}U{rotation === 90
+        Placing: <strong>
+          {device.model ?? device.slug} ({device.u_height}U{rotation === 90
             ? ", on its side"
-            : ""})</strong
-        >
+            : ""})
+        </strong>
         <span class="indicator-hint">{hint}</span>
       </span>
     </div>

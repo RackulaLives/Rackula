@@ -95,8 +95,9 @@
       <h3 class="settings-section-title" id="settings-data">Data</h3>
       <div class="settings-action-row">
         <div class="settings-action-text">
-          <span class="settings-action-label">Clean up unused device types</span
-          >
+          <span class="settings-action-label">
+            Clean up unused device types
+          </span>
           <span class="settings-action-help">
             {unusedCount === 0
               ? "No unused custom device types right now."

@@ -154,8 +154,10 @@
         y={containerHeight / 2}
         text-anchor="middle"
         dominant-baseline="middle"
-        font-size="7">{gap.mm}</text
+        font-size="7"
       >
+        {gap.mm}
+      </text>
     {/if}
   {/each}
 

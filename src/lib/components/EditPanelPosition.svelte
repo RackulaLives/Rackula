@@ -238,9 +238,9 @@
   <div class="info-row position-row">
     <span class="info-label">{isChildDevice ? "Cell" : "Position"}</span>
     <div class="position-controls">
-      <span class="info-value position-value"
-        >{isChildDevice ? containerContext?.slotName : displayPosition}</span
-      >
+      <span class="info-value position-value">
+        {isChildDevice ? containerContext?.slotName : displayPosition}
+      </span>
       <div class="position-buttons">
         {#if isChildDevice}
           <button
@@ -302,9 +302,9 @@
     <div class="info-row position-row">
       <span class="info-label">Rotation</span>
       <div class="position-controls">
-        <span class="info-value position-value" data-testid="device-rotation"
-          >{rotation}°</span
-        >
+        <span class="info-value position-value" data-testid="device-rotation">
+          {rotation}°
+        </span>
         <div class="position-buttons">
           <button
             type="button"

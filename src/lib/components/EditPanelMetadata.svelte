@@ -513,16 +513,16 @@
       </div>
       <div class="fact-row">
         <span class="fact-label">Category</span>
-        <span class="fact-value"
-          >{getCategoryDisplayName(selectedDeviceInfo.device.category)}</span
-        >
+        <span class="fact-value">
+          {getCategoryDisplayName(selectedDeviceInfo.device.category)}
+        </span>
       </div>
       {#if selectedDeviceInfo.device.category === "power" && selectedDeviceInfo.device.outlet_count}
         <div class="fact-row">
           <span class="fact-label">Outlets</span>
-          <span class="fact-value"
-            >{selectedDeviceInfo.device.outlet_count}</span
-          >
+          <span class="fact-value">
+            {selectedDeviceInfo.device.outlet_count}
+          </span>
         </div>
       {/if}
       {#if selectedDeviceInfo.device.category === "power" && selectedDeviceInfo.device.va_rating}

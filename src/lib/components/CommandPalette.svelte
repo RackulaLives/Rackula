@@ -519,12 +519,12 @@
                         class="command-item"
                         data-testid={`command-palette-device-item-${device.slug}`}
                       >
-                        <span class="command-item-label"
-                          >{deviceLabel(device)}</span
-                        >
-                        <span class="command-item-shortcut"
-                          >{device.u_height}U</span
-                        >
+                        <span class="command-item-label">
+                          {deviceLabel(device)}
+                        </span>
+                        <span class="command-item-shortcut">
+                          {device.u_height}U
+                        </span>
                       </Command.Item>
                     {/each}
                   </Command.GroupItems>
@@ -578,9 +578,9 @@
                       >
                         <span class="command-item-label">{command.label}</span>
                         {#if command.shortcut}
-                          <span class="command-item-shortcut"
-                            >{command.shortcut}</span
-                          >
+                          <span class="command-item-shortcut">
+                            {command.shortcut}
+                          </span>
                         {/if}
                       </Command.Item>
                     {/each}
@@ -610,9 +610,9 @@
                       >
                         <span class="command-item-label">{command.label}</span>
                         {#if command.shortcut}
-                          <span class="command-item-shortcut"
-                            >{command.shortcut}</span
-                          >
+                          <span class="command-item-shortcut">
+                            {command.shortcut}
+                          </span>
                         {/if}
                       </Command.Item>
                     {/each}
@@ -639,9 +639,9 @@
                       >
                         <span class="command-item-label">{command.label}</span>
                         {#if command.shortcut}
-                          <span class="command-item-shortcut"
-                            >{command.shortcut}</span
-                          >
+                          <span class="command-item-shortcut">
+                            {command.shortcut}
+                          </span>
                         {/if}
                       </Command.Item>
                     {/each}
@@ -665,13 +665,13 @@
                     >
                       <span class="command-item-label">{command.label}</span>
                       {#if command.disabledReason}
-                        <span class="command-item-reason"
-                          >{command.disabledReason}</span
-                        >
+                        <span class="command-item-reason">
+                          {command.disabledReason}
+                        </span>
                       {:else if command.shortcut}
-                        <span class="command-item-shortcut"
-                          >{command.shortcut}</span
-                        >
+                        <span class="command-item-shortcut">
+                          {command.shortcut}
+                        </span>
                       {/if}
                     </Command.Item>
                   {/each}
@@ -709,9 +709,9 @@
                         <span class="command-item-icon" aria-hidden="true">
                           <IconPlus />
                         </span>
-                        <span class="command-item-label"
-                          >Add a device called "{search}"</span
-                        >
+                        <span class="command-item-label">
+                          Add a device called "{search}"
+                        </span>
                       </span>
                     </Command.Item>
                   </Command.GroupItems>
