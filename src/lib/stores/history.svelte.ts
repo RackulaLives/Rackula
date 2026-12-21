@@ -9,7 +9,7 @@
  * (getHistoryStore) keep working against one history per app session.
  */
 
-import type { Command } from "./commands/types";
+import { createBatchCommand, type Command } from "./commands/types";
 import { getToastStore } from "$lib/stores/toast.svelte";
 
 /** Maximum number of commands to keep in history */
@@ -37,10 +37,19 @@ export function createHistoryStore() {
   );
   const historyLength = $derived(undoStack.length);
 
+  // While group() runs, executed commands collect here instead of landing on
+  // the undo stack one by one.
+  let groupBuffer: Command[] | null = null;
+
   /**
    * Execute a command and add it to history
    */
   function execute(command: Command): void {
+    if (groupBuffer) {
+      command.execute();
+      groupBuffer.push(command);
+      return;
+    }
     // Any undo-affordance toast on screen targets the previous top of the
     // undo stack. A new command is about to become the top, so that toast's
     // Undo button would now revert the wrong action if left up (#2993,
@@ -53,6 +62,11 @@ export function createHistoryStore() {
     // Execute the command
     command.execute();
 
+    push(command);
+  }
+
+  /** Add an already-executed command to the undo stack. */
+  function push(command: Command): void {
     // Add to undo stack
     undoStack = [...undoStack, command];
 
@@ -62,6 +76,28 @@ export function createHistoryStore() {
     // Enforce max depth
     if (undoStack.length > MAX_HISTORY_DEPTH) {
       undoStack = undoStack.slice(-MAX_HISTORY_DEPTH);
+    }
+  }
+
+  /**
+   * Run fn so that every command it executes becomes one undo step. A nested
+   * group joins the outer one. Commands that ran before fn threw are still
+   * recorded, so undo can revert them.
+   */
+  function group<T>(description: string, fn: () => T): T {
+    if (groupBuffer) return fn();
+    getToastStore().dismissUndoToasts();
+    const buffer: Command[] = [];
+    groupBuffer = buffer;
+    try {
+      return fn();
+    } finally {
+      groupBuffer = null;
+      if (buffer.length === 1) {
+        push(buffer[0]!);
+      } else if (buffer.length > 1) {
+        push(createBatchCommand(description, buffer));
+      }
     }
   }
 
@@ -137,6 +173,7 @@ export function createHistoryStore() {
 
     // Actions
     execute,
+    group,
     undo,
     redo,
     clear,

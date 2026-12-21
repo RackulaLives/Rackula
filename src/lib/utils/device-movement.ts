@@ -260,3 +260,46 @@ export function getDeviceWithType(
 
   return { device, deviceType };
 }
+
+/**
+ * Whether a set of rack-level devices can all move by the same whole-U offset
+ * (group move, #3735). All-or-nothing: false when any device would leave the
+ * rack or collide with a device outside the set. Devices in the set never
+ * block each other, since they keep their relative positions. Container
+ * children and unknown ids make the move invalid.
+ *
+ * @param deltaU - Offset in whole U; positive moves up
+ */
+export function canMoveDevicesBy(
+  rack: Rack,
+  deviceTypes: DeviceType[],
+  deviceIds: readonly string[],
+  deltaU: number,
+): boolean {
+  if (deviceIds.length === 0 || !Number.isInteger(deltaU)) return false;
+  const moving = new Set(deviceIds);
+  const members = rack.devices.filter((d) => moving.has(d.id));
+  if (members.length !== moving.size) return false;
+
+  // Check each member against the rack without the set, so set members never
+  // collide with each other.
+  const others: Rack = {
+    ...rack,
+    devices: rack.devices.filter((d) => !moving.has(d.id)),
+  };
+  const deltaInternal = deltaU * UNITS_PER_U;
+
+  return members.every((device) => {
+    if (isContainerChild(device)) return false;
+    const deviceType = deviceTypes.find((d) => d.slug === device.device_type);
+    if (!deviceType) return false;
+    return canPlaceDevice(
+      others,
+      deviceTypes,
+      deviceType.u_height,
+      device.position + deltaInternal,
+      undefined,
+      effectiveFace(device, deviceType),
+    );
+  });
+}

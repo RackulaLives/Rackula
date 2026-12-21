@@ -12,8 +12,14 @@ import type { ContainerHoverInfo } from "$lib/utils/dragdrop";
 import {
   resolveDropTarget,
   resolveDropAction,
+  resolvePointerU,
   type RackDimensions,
 } from "$lib/utils/rack-drop-coordinator";
+import { isInMultiSelection } from "$lib/actions/selection-actions";
+import { canMoveDevicesBy } from "$lib/utils/device-movement";
+import { getSelectionStore } from "$lib/stores/selection.svelte";
+import { toHumanUnits } from "$lib/utils/position";
+import { hapticError } from "$lib/utils/haptics";
 import {
   dispatchDropAction,
   type RackEventCallbacks,
@@ -61,6 +67,29 @@ function isPointerOutsideSvg(
 export function attachPointerDragListeners(
   ctx: PointerDragContext,
 ): () => void {
+  /**
+   * The group move for a drag of a multi-selected device (#3735), or null when
+   * the drag is a plain single-device drag: the U the pointer would land the
+   * dragged device on, and that U's offset from where the device sits now.
+   */
+  function groupDrag(
+    detail: { rackId: string; deviceIndex: number },
+    svgElement: SVGSVGElement,
+    clientX: number,
+    clientY: number,
+  ): { targetU: number; delta: number } | null {
+    const sourceRack = ctx.layoutStore.getRackById(detail.rackId);
+    const dragged = sourceRack?.devices[detail.deviceIndex];
+    if (!dragged || !isInMultiSelection(detail.rackId, dragged.id)) {
+      return null;
+    }
+    const targetU = resolvePointerU(
+      { svgElement, clientX, clientY },
+      ctx.getRackDims(),
+    );
+    return { targetU, delta: targetU - toHumanUnits(dragged.position) };
+  }
+
   function handleDragMove(event: CustomEvent) {
     const svgElement = ctx.getSvgElement();
     if (!svgElement) return;
@@ -75,6 +104,29 @@ export function attachPointerDragListeners(
     }
     const rack = ctx.getRack();
     const isInternalMove = event.detail.rackId === rack.id;
+
+    const group = groupDrag(event.detail, svgElement, clientX, clientY);
+    if (group !== null) {
+      // The preview follows the dragged device; its colour reports whether the
+      // whole selection fits. A selection never moves to another rack.
+      const fits =
+        isInternalMove &&
+        (group.delta === 0 ||
+          canMoveDevicesBy(
+            rack,
+            ctx.getDeviceLibrary(),
+            getSelectionStore().selectedDeviceIds,
+            group.delta,
+          ));
+      ctx.setContainerHoverInfo(null);
+      ctx.setDropPreview({
+        position: group.targetU,
+        height: device.u_height,
+        feedback: fits ? "valid" : "blocked",
+      });
+      return;
+    }
+
     const excludeIndex = isInternalMove ? event.detail.deviceIndex : undefined;
 
     const result = resolveDropTarget(
@@ -116,6 +168,31 @@ export function attachPointerDragListeners(
     }
 
     const rack = ctx.getRack();
+
+    const group = groupDrag(event.detail, svgElement, clientX, clientY);
+    if (group !== null) {
+      const moved =
+        sourceRackId === rack.id &&
+        (group.delta === 0 ||
+          ctx.layoutStore.moveDevicesBy(
+            rack.id,
+            getSelectionStore().selectedDeviceIds,
+            group.delta,
+          ));
+      if (!moved) {
+        hapticError();
+        ctx.toastStore.showToast(
+          sourceRackId === rack.id
+            ? "Can't move the selected devices here"
+            : "Selected devices can only move within their rack",
+          "warning",
+          3000,
+        );
+      }
+      ctx.onDragFinished();
+      return;
+    }
+
     const deviceLibrary = ctx.getDeviceLibrary();
     const faceFilter = ctx.getFaceFilter();
 

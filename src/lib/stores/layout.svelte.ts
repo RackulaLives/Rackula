@@ -21,6 +21,8 @@ import type {
   Connection,
 } from "$lib/types";
 import { MAX_RACKS } from "$lib/types/constants";
+import { canMoveDevicesBy } from "$lib/utils/device-movement";
+import { toHumanUnits } from "$lib/utils/position";
 import { createLayout } from "$lib/utils/serialization";
 import { indexConnectionsByRack } from "$lib/utils/connection-path";
 import type { CreateDeviceTypeInput } from "$lib/stores/layout-helpers";
@@ -374,6 +376,8 @@ export function createLayoutStore(
     moveDeviceIntoContainer,
     moveDeviceSmart,
     removeDeviceFromRack,
+    moveDevicesBy,
+    removeDevicesFromRack,
     updateDeviceFace,
     rotateDevice,
     updateDeviceName,
@@ -938,6 +942,68 @@ export function createLayoutStore(
     deviceIndex: number,
   ): string | undefined {
     return removeDeviceRecorded(rackId, deviceIndex);
+  }
+
+  /**
+   * Move several rack-level devices in one rack by the same whole-U offset, as
+   * one undo step (group move, #3735). All-or-nothing: nothing moves when any
+   * device would leave the rack or hit a device outside the set.
+   * @param deltaU - Offset in whole U; positive moves up
+   * @returns true if the devices moved
+   */
+  function moveDevicesBy(
+    rackId: string,
+    deviceIds: readonly string[],
+    deltaU: number,
+  ): boolean {
+    const rack = getRackById(rackId);
+    if (!rack || deltaU === 0) return false;
+    if (!canMoveDevicesBy(rack, layout.device_types, deviceIds, deltaU)) {
+      return false;
+    }
+    // Move the device furthest along the direction of travel first, so each
+    // device lands on space the set has already vacated.
+    const ordered = rack.devices
+      .filter((d) => deviceIds.includes(d.id))
+      .sort((a, b) =>
+        deltaU > 0 ? b.position - a.position : a.position - b.position,
+      )
+      .map((d) => ({
+        id: d.id,
+        newPositionU: toHumanUnits(d.position) + deltaU,
+      }));
+    history.group(`Move ${ordered.length} devices`, () => {
+      for (const { id, newPositionU } of ordered) {
+        const index = getRackById(rackId)?.devices.findIndex(
+          (d) => d.id === id,
+        );
+        if (index === undefined || index < 0) continue;
+        moveDeviceRecorded(rackId, index, newPositionU);
+      }
+    });
+    return true;
+  }
+
+  /**
+   * Remove several devices from one rack as one undo step (group delete,
+   * #3735).
+   * @returns How many devices were removed
+   */
+  function removeDevicesFromRack(
+    rackId: string,
+    deviceIds: readonly string[],
+  ): number {
+    let removed = 0;
+    history.group(`Remove ${deviceIds.length} devices`, () => {
+      for (const id of deviceIds) {
+        const index = getRackById(rackId)?.devices.findIndex(
+          (d) => d.id === id,
+        );
+        if (index === undefined || index < 0) continue;
+        if (removeDeviceRecorded(rackId, index) !== undefined) removed++;
+      }
+    });
+    return removed;
   }
 
   /**

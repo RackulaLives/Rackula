@@ -186,6 +186,17 @@ export interface ActionEnabledContext {
    * to false for normal edit mode.
    */
   readOnly: boolean;
+  /**
+   * How many devices are selected. Two or more is a multi-selection (#3735),
+   * where only group move and delete apply. Optional: surfaces without
+   * multi-select treat a missing count as a single selection.
+   */
+  selectedDeviceCount?: number;
+}
+
+/** Whether 2+ devices are selected (#3735). */
+export function isMultiDeviceContext(ctx: ActionEnabledContext): boolean {
+  return (ctx.selectedDeviceCount ?? 0) > 1;
 }
 
 /**
@@ -296,7 +307,12 @@ export const ACTION_REGISTRY: ActionDefinition[] = [
     // clicks (verb bar, palette) must read the same verb as the confirm
     // dialog it opens, not the device-oriented default (#2994).
     label: "Remove selected",
-    labelForContext: (ctx) => (ctx.isRackSelected ? "Delete rack" : undefined),
+    labelForContext: (ctx) =>
+      ctx.isRackSelected
+        ? "Delete rack"
+        : isMultiDeviceContext(ctx)
+          ? `Remove ${ctx.selectedDeviceCount} devices`
+          : undefined,
     scope: "selection",
     bindings: [{ key: "Delete" }, { key: "Backspace" }],
     enabledWhen: (ctx) => !ctx.readOnly && ctx.hasSelection,
@@ -308,7 +324,8 @@ export const ACTION_REGISTRY: ActionDefinition[] = [
     label: "Move device up",
     scope: "selection",
     bindings: [{ key: "ArrowUp" }],
-    enabledWhen: (ctx) => !ctx.readOnly && ctx.isDeviceSelected,
+    enabledWhen: (ctx) =>
+      !ctx.readOnly && (ctx.isDeviceSelected || isMultiDeviceContext(ctx)),
     helpGroup: "Editing",
     keywords: ["nudge", "up"],
   },
@@ -317,7 +334,8 @@ export const ACTION_REGISTRY: ActionDefinition[] = [
     label: "Move device down",
     scope: "selection",
     bindings: [{ key: "ArrowDown" }],
-    enabledWhen: (ctx) => !ctx.readOnly && ctx.isDeviceSelected,
+    enabledWhen: (ctx) =>
+      !ctx.readOnly && (ctx.isDeviceSelected || isMultiDeviceContext(ctx)),
     helpGroup: "Editing",
     keywords: ["nudge", "down"],
   },

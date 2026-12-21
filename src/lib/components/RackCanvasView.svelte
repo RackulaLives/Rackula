@@ -26,7 +26,10 @@
     CANVAS_ROW_GAP,
     CANVAS_SLOT_GAP,
   } from "$lib/utils/canvas";
-  import { bayRack } from "$lib/actions/selection-actions";
+  import {
+    bayRack,
+    toggleDeviceSelection,
+  } from "$lib/actions/selection-actions";
   import { getMinResizeHeight, snapResizeHeight } from "$lib/utils/rack-resize";
   import { U_HEIGHT_PX, getRackWidth } from "$lib/constants/layout";
   import { MAX_RACK_HEIGHT } from "$lib/types/constants";
@@ -528,6 +531,7 @@
       slug: string;
       position: number;
       face: "front" | "rear";
+      additive?: boolean;
     }>,
   ) {
     // Resolve the placed device by its UUID when available. The legacy
@@ -542,7 +546,11 @@
         // Pass the clicked face so view-relative UI (the verb bar, #2646) anchors
         // to the copy that was clicked: a full-depth device renders in both the
         // front and rear views under one UUID.
-        selectionStore.selectDevice(rackId, device.id, event.detail.face);
+        if (event.detail.additive) {
+          toggleDeviceSelection(rackId, device.id, event.detail.face);
+        } else {
+          selectionStore.selectDevice(rackId, device.id, event.detail.face);
+        }
       }
     }
     ondeviceselect?.(event);

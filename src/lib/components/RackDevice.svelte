@@ -117,6 +117,8 @@
         slug: string;
         position: number;
         face: "front" | "rear";
+        /** Ctrl/Cmd was held: toggle the device in the selection (#3735). */
+        additive?: boolean;
       }>,
     ) => void;
     ondragstart?: (
@@ -705,6 +707,7 @@
               slug: subject.device.slug,
               position: subject.position,
               face: currentFace,
+              additive: event.ctrlKey || event.metaKey,
             },
           }),
         );

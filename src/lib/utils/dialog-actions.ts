@@ -128,6 +128,22 @@ export function handleDelete(): void {
       };
       dialogStore.open("confirmDelete");
     }
+  } else if (
+    selectionStore.isMultiDeviceSelected &&
+    selectionStore.selectedRackId !== null
+  ) {
+    // Group delete (#3735): one undo step for the whole selection.
+    const count = layoutStore.removeDevicesFromRack(
+      selectionStore.selectedRackId,
+      selectionStore.selectedDeviceIds,
+    );
+    selectionStore.clearSelection();
+    if (count > 0) {
+      toastStore.showUndoToast(
+        `Removed ${count} device${count === 1 ? "" : "s"}`,
+        () => layoutStore.undo(),
+      );
+    }
   } else if (selectionStore.isDeviceSelected) {
     if (
       selectionStore.selectedRackId !== null &&

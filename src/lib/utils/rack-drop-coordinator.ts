@@ -161,6 +161,24 @@ function resolveCoordinates(
 }
 
 /**
+ * The rack U under the pointer, clamped to the rack but not validated. A group
+ * move (#3735) offsets the whole selection by where this lands the dragged
+ * device, then validates the set as a unit.
+ */
+export function resolvePointerU(
+  coords: DropCoordinateInput,
+  dims: RackDimensions,
+): number {
+  const { mouseY } = resolveCoordinates(coords, dims);
+  return calculateDropPosition(
+    mouseY,
+    dims.rackHeight,
+    dims.uHeight,
+    dims.rackPadding,
+  );
+}
+
+/**
  * Derive the exclude index for collision checks.
  * Internal moves exclude the source device; all other operations don't.
  */

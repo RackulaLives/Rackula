@@ -49,9 +49,17 @@
     /** True while the canvas is being panned or zoomed. Drops the live
         backdrop-filter to the solid fallback to avoid per-frame blur repaints. */
     interacting?: boolean;
+    /** Short text shown before the buttons, e.g. "2 devices selected". */
+    caption?: string;
   }
 
-  let { verbs, ariaLabel, ondispatch, interacting = false }: Props = $props();
+  let {
+    verbs,
+    ariaLabel,
+    ondispatch,
+    interacting = false,
+    caption,
+  }: Props = $props();
 
   const iconForVerb: Partial<Record<ActionId, Component<{ size?: number }>>> = {
     "move-device-up": IconChevronUp,
@@ -101,6 +109,9 @@
     tabindex="-1"
     onkeydown={handleKeydown}
   >
+    {#if caption}
+      <span class="verb-caption">{caption}</span>
+    {/if}
     {#each verbs as verb, index (verb.id)}
       {@const Icon = verb.icon ?? iconForVerb[verb.id]}
       {@const shortcut = getActionTooltip(verb.id)?.shortcut}
@@ -225,6 +236,13 @@
   .verb-button[aria-disabled="true"]:hover {
     background: transparent;
     color: var(--colour-text);
+  }
+
+  .verb-caption {
+    padding-inline: var(--space-2) var(--space-1);
+    font-size: var(--font-size-sm);
+    color: var(--colour-text);
+    white-space: nowrap;
   }
 
   /* Hairline separating the leading position verbs from the object verbs. */

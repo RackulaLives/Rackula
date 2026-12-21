@@ -92,6 +92,7 @@
     mode: getStorageMode(),
     canMoveDeviceSlot: canMoveSelectedDeviceSlot(),
     readOnly: uiStore.readOnly,
+    selectedDeviceCount: selectionStore.selectedDeviceIds.length,
   });
 
   const showEmptyState = $derived(search.trim() === "");
