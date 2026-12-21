@@ -1,0 +1,189 @@
+# Desktop App (Electron) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** A signed (macOS) installable Rackula desktop app that runs the existing API in-process over a private `rackula://` scheme and saves layouts to a normal folder.
+
+**Architecture:** A new `desktop/` npm package. Electron's main process awaits `createApp()` from `api/src/app.ts` (filesystem driver, auth `none`) and serves both the SPA build and `/api` through `protocol.handle("rackula", ...)`; nothing listens on a TCP port. esbuild bundles main plus API into one file using the same stubs the Worker build uses. electron-builder packages and publishes to GitHub Releases; electron-updater reads the latest non-prerelease.
+
+**Tech Stack:** Electron (latest stable at implementation time), electron-builder, electron-updater, esbuild, Vitest (Node), Playwright `_electron`, TypeScript strict.
+
+**Spec:** `docs/superpowers/specs/2026-12-20-desktop-app-electron-design.md`
+
+## Global Constraints
+
+- Scheme origin is exactly `rackula://app`; registered privileged with `standard`, `secure`, `supportFetchAPI`, `corsEnabled`.
+- No TCP listener anywhere in the desktop app.
+- `webPreferences`: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, no preload.
+- API env (desktop): `NODE_ENV=production`, `RACKULA_AUTH_MODE=none`, `CORS_ORIGIN=rackula://app`, `RACKULA_MAX_LAYOUTS=10000`, `DATA_DIR=<data folder>`.
+- Default data folder: `path.join(app.getPath("documents"), "Rackula")`. Settings file: `path.join(app.getPath("userData"), "settings.json")`.
+- Desktop `config.js`: `window.__RACKULA_CONFIG__ = { storage: "server", shareBaseUrl: "https://count.racku.la/" };`
+- Bundle aliases (copy of `api/wrangler.jsonc` `alias`, minus the filesystem driver): `@node-rs/argon2` -> `api/src/worker/argon2-stub.ts`, `pino` -> `api/src/worker/pino-stub.ts`, `hono/bun` -> `api/src/worker/hono-bun-stub.ts`. `hono/bun` is mandatory: it runs `var { write } = Bun;` at module eval and throws on Node.
+- CSP on scheme responses equals the CSP in `deploy/security-headers.conf` byte for byte.
+- Artifacts: macOS universal `.dmg` + `.zip` (hardened runtime, notarised); Windows NSIS, unsigned; Linux AppImage + `.deb`. Publish provider: GitHub, `RackulaLives/Rackula`.
+- Desktop version = tag without `v` (CalVer `YY.M.MICRO`).
+- Desktop failure never blocks `promote-gate`, `promote-prod`, or `promote-github`.
+- Package manager: `desktop/` is its own npm package with its own `package-lock.json`. Do not touch the root/`api` npm/Bun split.
+- Writing style for README/docs: no em or en dashes, no smart quotes, no emoji, no bold in list items. Markdown is never hard-wrapped.
+- Every commit: `git commit -s`, message `type: description`, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Use `/usr/bin/git`, one command per call. Format with the main checkout's prettier before committing: `/Users/gvns/code/projects/Rackula/Rackula/node_modules/.bin/prettier --write <files>`.
+
+## Review Focus
+
+1. Path traversal through the scheme, including encoded forms (`/%2e%2e/`, `/..%2f`): must return 404 and never read outside the SPA directory. Test in Task 3.
+2. PUT/POST bodies through `protocol.handle`: the rewritten request must carry the body (Node `Request` needs `duplex: "half"` for a stream body). Test in Task 3.
+3. Corrupt or missing `settings.json`: app falls back to the default folder, never crashes. Test in Task 4.
+4. Data folder unusable (path is a file, or not writable): a clear error, not a blank window. Test in Task 2.
+5. Offline or failed update check: logged, no dialog, no unhandled rejection. Test in Task 4.
+
+---
+
+### Task 1: `shareBaseUrl` runtime config option
+
+**Files:**
+
+- Modify: `src/app.d.ts` (add `shareBaseUrl?: string` to `__RACKULA_CONFIG__`)
+- Modify: `src/lib/utils/share.ts` (`generateShareUrl`, lines 640-649)
+- Test: `src/tests/share.test.ts` (inside `describe("generateShareUrl")`)
+
+**Interfaces:**
+
+- Produces: `window.__RACKULA_CONFIG__.shareBaseUrl` honoured by `generateShareUrl(layout: Layout): string | null`.
+
+- [ ] **Step 1: Write the failing tests** in the existing `generateShareUrl` describe block:
+  - `"uses shareBaseUrl from runtime config when set"`: stub `window` with `location: { origin: "rackula://app", pathname: "/" }` and `__RACKULA_CONFIG__: { shareBaseUrl: "https://count.racku.la/" }`; expect the URL to match `/^https:\/\/count\.racku\.la\/\?l=/`.
+  - `"falls back to origin and pathname when shareBaseUrl is unset"`: existing stub; expect `/^https:\/\/app\.racku\.la\/\?l=/`.
+- [ ] **Step 2: Run** `npx vitest run src/tests/share.test.ts -t generateShareUrl`. Expected: first test FAILS.
+- [ ] **Step 3: Implement**: in `generateShareUrl`, `baseUrl` is `window.__RACKULA_CONFIG__?.shareBaseUrl` when it is a non-empty string, else the current origin + pathname. Keep the SSR fallback.
+- [ ] **Step 4: Run** the same command. Expected: PASS. Then `npm run check` (svelte-check is not in validate) and `npm run lint`.
+- [ ] **Step 5: Commit** `feat: optional shareBaseUrl runtime config for share links (#3652)`.
+
+### Task 2: `desktop/` package and in-process API
+
+**Files:**
+
+- Create: `desktop/package.json` (name `@rackula/desktop`, private, `"type": "module"`, `"main": "dist/main.mjs"`, scripts `test`, `build`, `dist`, `e2e`; devDeps electron, electron-builder, esbuild, vitest, typescript, @playwright/test; dep electron-updater)
+- Create: `desktop/tsconfig.json` (`strict: true`, `module: "ESNext"`, `moduleResolution: "Bundler"`, `target: "ES2022"`, `noEmit: true`; esbuild does the emit)
+- Create: `desktop/vitest.config.ts` (environment `node`; `resolve.alias` with the three aliases from Global Constraints)
+- Create: `desktop/src/api-env.ts`
+- Create: `desktop/src/api.ts`
+- Test: `desktop/src/api.test.ts`
+- Modify: root `.gitignore` (`desktop/dist`, `desktop/release`, `desktop/app`), root ESLint/Vitest config only if they pick up `desktop/` and fail.
+
+**Interfaces:**
+
+- Produces: `desktopApiEnv(dataDir: string): Record<string, string>` (exact values in Global Constraints).
+- Produces: `prepareDataDir(dataDir: string): Promise<void>`: creates the folder recursively; rejects with an `Error` whose message names the path when it exists as a file or is not writable (check with `fs.access(dir, W_OK)`).
+- Produces: `createDesktopApi(dataDir: string): Promise<{ fetch: (req: Request) => Promise<Response>; setDataDir: (dir: string) => Promise<void> }>`. Sets `process.env.DATA_DIR`, calls `prepareDataDir`, awaits `createApp(desktopApiEnv(dataDir))`. `setDataDir` runs `prepareDataDir` then updates `process.env.DATA_DIR` (the filesystem driver reads it per call, `api/src/storage/filesystem.ts:30`).
+
+- [ ] **Step 1: Write the failing tests** in `desktop/src/api.test.ts` (each test uses a fresh `fs.mkdtemp` folder):
+  - `"saves a layout to the data folder with a rackula:// origin"`: `createDesktopApi(tmp)`; send a PUT to `http://rackula.desktop/api/layouts/<id>` with header `Origin: rackula://app` and the body shape used by the PUT tests in `api/src/routes/layouts.test.ts`; expect `res.ok`; expect a file ending `.rackula.yaml` under `tmp`.
+  - `"setDataDir switches which folder is listed"`: save one layout in folder A, `setDataDir(B)`, GET `/api/layouts`; expect the list to be empty.
+  - `"desktop env lifts the layout limit"`: `resolveApiSecurityConfig(desktopApiEnv(tmp)).maxLayouts` equals `10000` (import from `api/src/security/config.ts`; check the exact property name there).
+  - `"prepareDataDir rejects when the path is a file"`: write a file at `tmp/x`; expect `prepareDataDir(tmp + "/x")` to reject with a message containing that path.
+- [ ] **Step 2: Run** `cd desktop && npm install && npx vitest run src/api.test.ts`. Expected: FAIL (modules missing). `api/node_modules` must exist (`cd api && bun install`).
+- [ ] **Step 3: Implement** `api-env.ts` and `api.ts` per Interfaces. Import `createApp` from `../../api/src/app`.
+- [ ] **Step 4: Run** the same command. Expected: PASS. If the Origin test fails with a CORS or origin error, inspect `api/src/security/config.ts` (`normalizeOrigin("rackula://app")` yields `"null"`; the origin policy is off with auth `none`, so a failure here is a real finding to report, not to patch around).
+- [ ] **Step 5: Commit** `feat(desktop): package scaffold and in-process API (#3652)`.
+
+### Task 3: Scheme handler
+
+**Files:**
+
+- Create: `desktop/src/scheme-handler.ts`
+- Create: `desktop/src/csp.ts`
+- Test: `desktop/src/scheme-handler.test.ts`
+
+**Interfaces:**
+
+- Consumes: `createDesktopApi(...).fetch` from Task 2.
+- Produces: `DESKTOP_CSP: string` in `csp.ts`.
+- Produces: `createSchemeHandler(opts: { apiFetch: (req: Request) => Promise<Response>; spaDir: string }): (req: Request) => Promise<Response>`.
+  - `/api/*`: rebuild as `new Request("http://rackula.desktop" + pathname + search, { method, headers, body, duplex: "half" })` and pass to `apiFetch`. The rewrite is required: Hono's path parser assumes an `http(s)://` prefix and misroutes `rackula://app/...`.
+  - `/__desktop/blank`: empty `text/html` document (used by Task 4's folder switch).
+  - Other paths: decode, resolve against `spaDir`, refuse anything resolving outside it (404). Existing file: serve with content type from extension. Missing path with no extension: serve `spaDir/index.html`. Missing path with an extension: 404.
+  - Every non-API response gets `Content-Security-Policy: DESKTOP_CSP`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
+
+- [ ] **Step 1: Write the failing tests** (fake `apiFetch` records the request; `spaDir` is a temp folder holding `index.html` and `assets/app.js`):
+  - `"routes /api requests to the API with an http URL"`: GET `rackula://app/api/health?x=1`; recorded URL is `http://rackula.desktop/api/health?x=1`.
+  - `"forwards PUT bodies to the API"`: PUT `rackula://app/api/layouts/a` with body `"hello"`; `await recorded.text()` is `"hello"`.
+  - `"serves SPA files with CSP"`: GET `/assets/app.js`; status 200, body matches, `Content-Security-Policy` equals `DESKTOP_CSP`.
+  - `"falls back to index.html for app routes"`: GET `/some/route`; body is `index.html` contents.
+  - `"404s a missing asset"`: GET `/assets/missing.js`; status 404.
+  - `"refuses traversal"`: for each of `/../secret`, `/%2e%2e/secret`, `/..%2fsecret`, `/assets/%2e%2e/%2e%2e/secret`, with a `secret` file placed in the parent of `spaDir`; status 404 and body does not contain the secret.
+  - `"DESKTOP_CSP matches the web CSP"`: read `deploy/security-headers.conf`, extract the `Content-Security-Policy` value; equals `DESKTOP_CSP`.
+- [ ] **Step 2: Run** `cd desktop && npx vitest run src/scheme-handler.test.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** per Interfaces. Use `path.resolve` plus a `startsWith(spaDir + path.sep)` check after `decodeURIComponent`.
+- [ ] **Step 4: Run** the same command. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(desktop): rackula:// scheme handler (#3652)`.
+
+### Task 4: Electron main process
+
+**Files:**
+
+- Create: `desktop/src/settings.ts`
+- Create: `desktop/src/updater.ts`
+- Create: `desktop/src/main.ts`
+- Test: `desktop/src/settings.test.ts`, `desktop/src/updater.test.ts`
+
+**Interfaces:**
+
+- Consumes: `createDesktopApi`, `prepareDataDir` (Task 2); `createSchemeHandler` (Task 3).
+- Produces: `readSettings(file: string, defaults: { dataDir: string }): Promise<{ dataDir: string }>`: missing file, unparseable JSON, or a non-string `dataDir` all return `defaults`.
+- Produces: `writeSettings(file: string, settings: { dataDir: string }): Promise<void>`: write to a temp file then rename.
+- Produces: `startUpdateChecks(updater: { checkForUpdatesAndNotify(): Promise<unknown>; on(event: "error", cb: (err: unknown) => void): void }, log: (msg: string, err?: unknown) => void): Promise<void>`: never rejects; logs errors from the promise and the `error` event.
+
+- [ ] **Step 1: Write the failing tests**:
+  - `settings.test.ts`: `"returns defaults when the file is missing"`, `"returns defaults when the file is corrupt"` (contents `"{not json"`), `"returns defaults when dataDir is not a string"`, `"round-trips written settings"`.
+  - `updater.test.ts`: `"swallows a rejected update check and logs it"`: fake updater whose `checkForUpdatesAndNotify` rejects with `new Error("offline")`; `await expect(startUpdateChecks(fake, log)).resolves.toBeUndefined()`; `log` called with that error. `"logs updater error events"`: emit `error` through the registered callback; `log` called.
+- [ ] **Step 2: Run** `cd desktop && npx vitest run src/settings.test.ts src/updater.test.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** `settings.ts` and `updater.ts`.
+- [ ] **Step 4: Run** the same command. Expected: PASS.
+- [ ] **Step 5: Implement `main.ts`** (no unit tests; Task 5's packaged smoke covers it). Required behaviour:
+  - Before `app.whenReady()`: `protocol.registerSchemesAsPrivileged` for `rackula` with the four privileges; `app.requestSingleInstanceLock()`, quit if not acquired, focus and restore the window on `second-instance`.
+  - Data folder: `process.env.RACKULA_DESKTOP_DATA_DIR` if set (test hook for Task 5), else `readSettings(...).dataDir`. If `createDesktopApi` rejects (Review Focus 4), show `dialog.showErrorBox` naming the folder and offer the folder picker; quit if cancelled.
+  - `protocol.handle("rackula", createSchemeHandler({ apiFetch, spaDir: path.join(app.getAppPath(), "app", "spa") }))`.
+  - `BrowserWindow` with the Global Constraints `webPreferences`, loads `rackula://app/`.
+  - `will-navigate`: allow only URLs starting `rackula://app/`. `setWindowOpenHandler`: `shell.openExternal` for `https:` URLs, always `{ action: "deny" }`.
+  - App menu (default role menus plus File > "Change Data Folder..."). Flow: pick folder with `dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] })`; cancelled or same folder means no-op. Register a one-shot `will-prevent-unload` listener that does not call `preventDefault` (so the page's `beforeunload` cancels the navigation) and shows a message box "Save your changes before changing the data folder."; then `loadURL("rackula://app/__desktop/blank")`. If that navigation completes: `executeJavaScript('localStorage.removeItem("Rackula:autosave")')` (key from `src/lib/storage/working-copy.ts`), `api.setDataDir(newDir)`, `writeSettings`, `loadURL("rackula://app/")`. If `setDataDir` rejects, show the error and reload the old folder.
+  - After the window loads, when `app.isPackaged`: `startUpdateChecks(autoUpdater, console.error)`.
+- [ ] **Step 6: Commit** `feat(desktop): main process, settings, updater (#3652)`.
+
+### Task 5: Build, packaging, packaged-app smoke
+
+**Files:**
+
+- Create: `desktop/scripts/build.mjs`
+- Create: `desktop/electron-builder.yml`
+- Create: `desktop/build/entitlements.mac.plist`, icons under `desktop/build/` (generated from `static/brand/logo-mark-coffin.svg`)
+- Create: `desktop/playwright.config.ts`, `desktop/e2e/smoke.spec.ts`
+
+**Interfaces:**
+
+- Consumes: everything above; root `npm run build` output in `dist/`.
+- Produces: `npm run build` in `desktop/` (bundle + SPA copy), `npm run dist` (electron-builder), `npm run e2e` (smoke against the unpacked app in `desktop/release/*-unpacked` or the `.app`).
+
+- [ ] **Step 1: Write the smoke test** `desktop/e2e/smoke.spec.ts`, `"saves a layout to disk and reloads it after restart"`: create a temp data folder; `_electron.launch({ executablePath, env: { ...process.env, RACKULA_DESKTOP_DATA_DIR: tmp } })`; create a rack and save, reusing the rack-creation steps from the existing helpers in `e2e/`; expect a `.rackula.yaml` file under `tmp`; close; relaunch with the same env; expect the rack name to be visible.
+- [ ] **Step 2: Implement `build.mjs`**: esbuild `src/main.ts` to `dist/main.mjs` (`platform: "node"`, `format: "esm"`, `bundle: true`, `external: ["electron"]`, the three aliases); copy `../dist` to `app/spa`; overwrite `app/spa/config.js` with the Global Constraints contents. Fail if `../dist/index.html` is missing.
+- [ ] **Step 3: Write `electron-builder.yml`**: `appId: la.racku.desktop`, `productName: Rackula`, `files: [dist/**, app/**, package.json]`; `mac`: target `dmg` and `zip`, arch `universal`, `hardenedRuntime: true`, entitlements, `notarize: true`; `win`: target `nsis`; `linux`: targets `AppImage` and `deb`, category `Development`; `publish: { provider: github, owner: RackulaLives, repo: Rackula }`.
+- [ ] **Step 4: Run** `npm run build` at the root, then `cd desktop && npm run build && npx electron-builder --dir && npm run e2e`. Expected: smoke PASSES locally (macOS unsigned `--dir` build is fine locally).
+- [ ] **Step 5: Commit** `feat(desktop): packaging and packaged-app smoke (#3652)`.
+
+### Task 6: CI, release pipeline, docs
+
+**Files:**
+
+- Modify: `.github/workflows/test.yml` (new `desktop` job)
+- Modify: `.github/workflows/release.yml` (new `build-desktop`, `attach-desktop` jobs; `workflow_dispatch` input to re-run desktop on an existing tag)
+- Modify: `README.md` (Desktop app section), `docs/deployment/SELF-HOSTING.md` (short pointer), `docs/deployment/RELEASE-PIPELINE.md` (desktop jobs + rollback runbook)
+
+- [ ] **Step 1: `test.yml` `desktop` job**: `needs: [changes, detect]`, same fail-open `if` as the `api` job plus a path check that the PR touches `desktop/**`, `api/**`, `src/**`, `static/**`, `package.json`, `package-lock.json`, or `vite.config.ts`. Ubuntu, Node 22, Bun 1 (for `api` install). Steps: root `npm ci && npm run build`; `cd api && bun install --frozen-lockfile`; `cd desktop && npm ci && npx vitest run && npm run build && npx electron-builder --linux dir`; `xvfb-run npm run e2e`. Not a required check.
+- [ ] **Step 2: `release.yml` `build-desktop`**: matrix `macos-latest`, `windows-latest`, `ubuntu-latest`; `needs: [validate]`; sets desktop version from the tag (`npm version --no-git-tag-version`), builds, runs `electron-builder --publish never`, runs the smoke (`xvfb-run` on Linux), uploads `desktop/release/*` (installers, `latest*.yml`, blockmaps) as workflow artifacts. macOS env: `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` from secrets. Leave a commented slot for Windows signing.
+- [ ] **Step 3: `release.yml` `attach-desktop`**: `needs: [build-desktop, stage-release]`, runs only when all matrix legs succeeded, downloads artifacts and runs `gh release upload "$TAG" ... --clobber`. Do not add either job to `promote-gate`, `promote-prod`, or `promote-github` `needs`. Add a `workflow_dispatch` path (input `desktop_only_tag`) that runs only `build-desktop` and `attach-desktop` for an existing tag.
+- [ ] **Step 4: Verify** with `actionlint` if available, else `npx --yes @action-validator/cli` on both files, and confirm `promote-gate.needs` is unchanged with `grep -n "needs:" .github/workflows/release.yml`.
+- [ ] **Step 5: Docs**: README "Desktop app" section (download from the Releases page link, not a specific asset; Windows SmartScreen note; data folder location and how to change it; warning that `~/Documents` may be synced by OneDrive or iCloud and that one program should write a folder at a time; folders are interchangeable with a self-hosted `/data`). RELEASE-PIPELINE.md: desktop jobs are non-blocking; re-run via `desktop_only_tag`; rollback runbook: `gh release edit <bad> --prerelease` then `gh release edit <previous> --latest`, apps already on the bad version wait for a fix release. Required secrets list.
+- [ ] **Step 6: Commit** `ci(desktop): PR smoke and non-blocking release jobs (#3652)` and `docs(desktop): install, data folder, release runbook (#3652)`.
+
+## Handoff notes for the user
+
+- Add the five macOS secrets to the repo (or the release environment) before the first tagged release: `CSC_LINK` (base64 Developer ID Application `.p12`), `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
+- Fork PRs cannot read these secrets; the PR smoke job does not need them.

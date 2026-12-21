@@ -59,7 +59,7 @@ The user chose approach 1.
 
 - New top-level `desktop/` package (npm), containing the Electron main process, packaging config, and desktop tests.
 - The SPA is the normal production build (`npm run build` at the root), copied into the app bundle with a `config.js` that sets `{ storage: "server" }`.
-- The API is bundled from `api/src/` into a single Node-compatible file at build time, configured with the filesystem driver and auth mode `none`. `createApp()` is async; await it before registering the scheme handler. The `@node-rs/argon2` native addon is not included; it is only loaded by dynamic import when auth mode is `local` (`api/src/app.ts:316`), so the bundler must leave that import unresolved or stubbed. `hono/bun` is pulled in by `api/src/security/rate-limit-middleware.ts`; it is harmless on Node (no peer address, the limiter skips itself), or stub it the way the Worker build does (`api/src/worker/hono-bun-stub.ts`).
+- The API is bundled from `api/src/` into a single Node-compatible file at build time, configured with the filesystem driver and auth mode `none`. `createApp()` is async; await it before registering the scheme handler. The `@node-rs/argon2` native addon is not included; it is only loaded by dynamic import when auth mode is `local` (`api/src/app.ts:316`), so the bundler must leave that import unresolved or stubbed. `hono/bun` is pulled in by `api/src/security/rate-limit-middleware.ts` and must be aliased to `api/src/worker/hono-bun-stub.ts`, as the Worker build does: it runs `var { write } = Bun;` at module eval and throws outside Bun. With no peer address the rate limiter skips itself.
 
 ### No network port
 
