@@ -37,3 +37,12 @@ export const zimaPath = "M5 3 H19 V7 L11 17 H19 V21 H5 V17 L13 7 H5 Z";
 // IBM - plain block-letter "IBM" monogram (not the striped 8-bar trademark logo)
 export const ibmPath =
   "M1.5 7h3v10h-3z M7 7h2.5v10H7z M7 7h6v2H7z M7 11h6v2H7z M7 15h6v2H7z M12 8h2v3.5h-2z M12 12.5h2v3.5h-2z M16 7h2.5v10H16z M20.5 7H23v10h-2.5z M18 7L19.5 12L21 7L21 10.5L19.5 15L18 10.5Z";
+
+// Eaton - simplified "E" block-letter monogram for brand section icon
+export const eatonPath = "M5 3 H19 V7 H9 V10 H17 V14 H9 V17 H19 V21 H5 Z";
+
+// Vertiv - simplified "V" monogram for brand section icon
+export const vertivPath = "M2 3 L12 21 L22 3 H17 L12 14 L7 3 Z";
+
+// KWS - simplified "K" monogram for brand section icon
+export const kwsPath = "M4 3 H8 V10 L15 3 H20 L11 12 L20 21 H15 L8 14 V21 H4 Z";
