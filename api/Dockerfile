@@ -16,16 +16,18 @@ FROM base AS runner
 WORKDIR /app
 
 # Patch system packages to resolve known CVEs (e.g. libssl3/libcrypto3
-# CVE-2026-31789 and CVE-2026-45447). The oven/bun:1.3.10-alpine base does not
+# CVE-2026-31789 and CVE-2026-45447, busybox/ssl_client CVE-2026-38754 and
+# CVE-2026-124747). The oven/bun:1.3.10-alpine base does not
 # ship libxml2, so CVE-2026-6732 does not apply here; this mirrors
 # deploy/Dockerfile's pattern. APK_CACHEBUST is fed a per-build value so the
 # buildcache for this layer is invalidated each build and apk upgrade re-fetches
-# current Alpine secfixes. The openssl libs are named explicitly so the fix for
-# the tracked CVE-2026-45447 alerts is force-applied.
+# current Alpine secfixes. The openssl and busybox packages are named explicitly
+# so the fixes for the tracked alerts are force-applied.
 ARG APK_CACHEBUST=0
 RUN echo "apk-cachebust=${APK_CACHEBUST}" && \
     apk upgrade --no-cache && \
-    apk add --no-cache --upgrade "libssl3>=3.5.7-r0" "libcrypto3>=3.5.7-r0"
+    apk add --no-cache --upgrade "libssl3>=3.5.7-r0" "libcrypto3>=3.5.7-r0" \
+        "busybox>=1.37.0-r24" "busybox-binsh>=1.37.0-r24" "ssl_client>=1.37.0-r24"
 
 # Create non-root user with matching group
 RUN addgroup --system --gid 1001 rackula && \
