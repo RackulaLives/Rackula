@@ -299,6 +299,32 @@ describe("Image Undo — Device Type Deletion", () => {
     cmd.execute();
     expect(() => cmd.undo()).not.toThrow();
   });
+
+  // #3730: a deleted type's on-disk faces must be deleted on the next server
+  // save even if a new type reuses the slug, so the deletion is recorded.
+  it("records a deleted type's faces as removed until undo or a new image", () => {
+    const deviceType = createTestDeviceType({ slug: "reused-slug" });
+    const store = createMockDeviceTypeStore([deviceType], []);
+    const imageStore = getImageStore();
+    const cmd = createDeleteDeviceTypeCommand(
+      deviceType,
+      [],
+      store,
+      TEST_LAYOUT_ID,
+    );
+
+    cmd.execute();
+    expect([...imageStore.getRemovedTypeFaces()].sort()).toEqual([
+      "reused-slug/front",
+      "reused-slug/rear",
+    ]);
+
+    imageStore.setDeviceImage("reused-slug", "front", createMockImageData());
+    expect([...imageStore.getRemovedTypeFaces()]).toEqual(["reused-slug/rear"]);
+
+    cmd.undo();
+    expect([...imageStore.getRemovedTypeFaces()]).toEqual([]);
+  });
 });
 
 describe("Image Undo — Cross-Rack Move (#1478)", () => {

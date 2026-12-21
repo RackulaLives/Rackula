@@ -124,6 +124,7 @@ export function createDeleteDeviceTypeCommand(
       // Clean up images (moved from raw mutator)
       const imgStore = getImageStore();
       imgStore.removeAllDeviceImages(deviceTypeCopy.slug);
+      imgStore.markTypeImagesRemoved(deviceTypeCopy.slug);
       // Remove placement images at both the snapshot id and any remapped id
       // left over from a prior undo (otherwise redo leaks an orphan key).
       for (const { device } of deviceData) {
@@ -137,6 +138,7 @@ export function createDeleteDeviceTypeCommand(
     },
     undo() {
       store.addDeviceTypeRaw(deviceTypeCopy);
+      getImageStore().unmarkTypeImagesRemoved(deviceTypeCopy.slug);
       // Restore devices to their original racks
       const previousActiveRack = store.getActiveRackId();
       const imgStore = getImageStore();

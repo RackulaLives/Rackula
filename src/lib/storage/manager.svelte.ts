@@ -461,7 +461,12 @@ export async function handleSaveToServer(isManual = false): Promise<boolean> {
     const snapshot = structuredClone($state.snapshot(layoutStore.layout));
     const imagesSnapshot = getImageStore().getUserImages();
     const result = await trackInFlightSave(
-      saveLayoutToServer(snapshot, imagesSnapshot, getServerBaseUpdatedAt()),
+      saveLayoutToServer(
+        snapshot,
+        imagesSnapshot,
+        getServerBaseUpdatedAt(),
+        getImageStore().getRemovedTypeFaces(),
+      ),
     );
     finalizeSuccessfulSave(
       scheduleId === _serverSaveScheduleId,
@@ -622,10 +627,15 @@ async function exportAllServer(): Promise<boolean> {
       return false;
     }
     // Load layouts concurrently: each is an independent GET, so serializing
-    // them makes export time grow linearly with the library size.
+    // them makes export time grow linearly with the library size. Count the
+    // images that could not be read, which the archive is missing (#3730).
+    let missingImages = 0;
     const entries: LayoutArchiveEntry[] = await Promise.all(
       valid.map(async (item) => {
-        const { layout, images } = await loadSavedLayout(item.id);
+        const { layout, images, failedImagesCount } = await loadSavedLayout(
+          item.id,
+        );
+        missingImages += failedImagesCount;
         return {
           layout,
           images,
@@ -641,11 +651,16 @@ async function exportAllServer(): Promise<boolean> {
     if (!saved) return false;
     // Portable-copy framing: never the backup boundary, so chip state is left
     // untouched.
-    toastStore.showToast(
-      `Exported a copy of ${entries.length} layout${entries.length > 1 ? "s" : ""}`,
-      "success",
-      3000,
-    );
+    const exported = `Exported a copy of ${entries.length} layout${entries.length > 1 ? "s" : ""}`;
+    if (missingImages > 0) {
+      toastStore.showToast(
+        `${exported}, but ${missingImages} image${missingImages > 1 ? "s" : ""} couldn't be read and ${missingImages > 1 ? "are" : "is"} missing from it`,
+        "warning",
+        0,
+      );
+    } else {
+      toastStore.showToast(exported, "success", 3000);
+    }
     return true;
   } catch (error) {
     return reportExportAllFailure(error);

@@ -75,7 +75,12 @@ interface FetchCall {
   url: string;
   method: string;
   body: BodyInit | null | undefined;
+  /** The X-Rackula-Updated-At header the request carried, if any. */
+  revision: string | null;
 }
+
+/** The updatedAt the mocked YAML PUT returns for the saved revision. */
+const SAVED_REVISION = "2026-06-20T00:00:00.000Z";
 
 /**
  * Route-aware fetch mock for the server save path. Records every call and lets
@@ -90,13 +95,26 @@ function makeRoutedFetch(opts?: {
     size: number;
   }>;
   failAssetPut?: boolean;
+  /**
+   * Override the status of an asset PUT/DELETE. `yamlSaved` is true once the
+   * YAML PUT has been answered, so a test can fail a write in one phase only.
+   */
+  assetStatus?: (
+    method: string,
+    url: string,
+    revision: string | null,
+    yamlSaved: boolean,
+  ) => number | undefined;
 }) {
+  let yamlSaved = false;
   const calls: FetchCall[] = [];
   const fetchMock = vi.fn(
     async (url: string | URL, init?: RequestInit): Promise<Response> => {
       const u = typeof url === "string" ? url : url.toString();
       const method = (init?.method ?? "GET").toUpperCase();
-      calls.push({ url: u, method, body: init?.body ?? null });
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const revision = headers["X-Rackula-Updated-At"] ?? null;
+      calls.push({ url: u, method, body: init?.body ?? null, revision });
 
       // GET /assets/:layoutId  (listing — no further path segments)
       if (method === "GET" && /\/assets\/[^/]+$/.test(u)) {
@@ -107,6 +125,12 @@ function makeRoutedFetch(opts?: {
       }
       // PUT/DELETE /assets/:layoutId/:deviceId/:face
       if (/\/assets\/[^/]+\/[^/]+\/[^/]+$/.test(u)) {
+        const status = opts?.assetStatus?.(method, u, revision, yamlSaved);
+        if (status !== undefined && status !== 200) {
+          return new Response(JSON.stringify({ error: "refused" }), {
+            status,
+          });
+        }
         if (method === "PUT" && opts?.failAssetPut) {
           return new Response(JSON.stringify({ error: "boom" }), {
             status: 500,
@@ -115,10 +139,11 @@ function makeRoutedFetch(opts?: {
         return new Response(JSON.stringify({ message: "ok" }), { status: 200 });
       }
       // PUT /layouts/:uuid  (YAML save)
+      if (method === "PUT") yamlSaved = true;
       return new Response(
         JSON.stringify({
           id: SERVER_UUID,
-          updatedAt: "2026-06-20T00:00:00.000Z",
+          updatedAt: SAVED_REVISION,
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
@@ -420,8 +445,13 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
         c.url.endsWith(`/assets/${SERVER_UUID}/${DEVICE_ID}/rear`),
     );
     expect(rearPut).toBeUndefined();
-    // The desired front face is re-PUT (DELETE-then-PUT dodges the 507 on an
-    // at-limit replace).
+    // The desired front face is replaced in place by a PUT, never deleted.
+    const frontDelete = calls.find(
+      (c) =>
+        c.method === "DELETE" &&
+        c.url.endsWith(`/assets/${SERVER_UUID}/${DEVICE_ID}/front`),
+    );
+    expect(frontDelete).toBeUndefined();
     const frontPut = calls.find(
       (c) =>
         c.method === "PUT" &&
@@ -708,5 +738,154 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
     expect(deleted).toEqual([
       expect.stringMatching(`/assets/${SERVER_UUID}/server-1u/front$`),
     ]);
+  });
+
+  describe("durability (#3730)", () => {
+    const BASE_REVISION = "2026-06-19T00:00:00.000Z";
+    const FRONT_URL = `/assets/${SERVER_UUID}/${DEVICE_ID}/front`;
+    const isYamlPut = (c: FetchCall) =>
+      c.method === "PUT" && /\/layouts\/[^/]+$/.test(c.url);
+    const isFrontPut = (c: FetchCall) =>
+      c.method === "PUT" && c.url.endsWith(FRONT_URL);
+
+    function save(
+      fetchOpts: Parameters<typeof makeRoutedFetch>[0],
+      base: string | null = BASE_REVISION,
+    ) {
+      const { fetchMock, calls } = makeRoutedFetch(fetchOpts);
+      vi.stubGlobal("fetch", fetchMock);
+      const done = saveLayoutToServer(
+        createTestLayout({ metadata: { id: SERVER_UUID } }),
+        imageMap([[PLACEMENT_KEY, userFace()]]),
+        base,
+      );
+      return { done, calls };
+    }
+
+    it("uploads a face before the YAML that stops embedding it is saved", async () => {
+      const { done, calls } = save({});
+      await done;
+
+      expect(calls.findIndex(isFrontPut)).toBeLessThan(
+        calls.findIndex(isYamlPut),
+      );
+    });
+
+    it("a failed face upload leaves the stored YAML untouched", async () => {
+      const { done, calls } = save({
+        assetStatus: (method) => (method === "PUT" ? 500 : undefined),
+      });
+
+      await expect(done).rejects.toThrow();
+      expect(calls.some(isYamlPut)).toBe(false);
+    });
+
+    it("never deletes a face it is replacing, even when the replacement fails", async () => {
+      const { done, calls } = save({
+        listing: [
+          { deviceSlug: DEVICE_ID, face: "front", ext: "png", size: 9 },
+        ],
+        assetStatus: (method) => (method === "PUT" ? 500 : undefined),
+      });
+
+      await expect(done).rejects.toThrow();
+      expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    });
+
+    it("uploads faces after the YAML when the layout does not exist yet", async () => {
+      const { done, calls } = save(
+        {
+          assetStatus: (method, _url, _rev, yamlSaved) =>
+            method === "PUT" && !yamlSaved ? 404 : undefined,
+        },
+        null,
+      );
+      await done;
+
+      const yamlIndex = calls.findIndex(isYamlPut);
+      const lastFrontPut = calls.findLastIndex(isFrontPut);
+      expect(lastFrontPut).toBeGreaterThan(yamlIndex);
+      expect(calls[lastFrontPut]?.revision).toBe(SAVED_REVISION);
+    });
+
+    it("at the asset limit, frees removed faces before uploading a new one", async () => {
+      const ORPHAN = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+      const { done, calls } = save({
+        listing: [{ deviceSlug: ORPHAN, face: "front", ext: "png", size: 9 }],
+        assetStatus: (method, _url, _rev, yamlSaved) =>
+          method === "PUT" && !yamlSaved ? 507 : undefined,
+      });
+      await done;
+
+      const orphanDelete = calls.findIndex(
+        (c) => c.method === "DELETE" && c.url.includes(`/${ORPHAN}/front`),
+      );
+      expect(orphanDelete).toBeGreaterThan(calls.findIndex(isYamlPut));
+      expect(calls.findLastIndex(isFrontPut)).toBeGreaterThan(orphanDelete);
+    });
+
+    it("ties asset writes to the revision that authorized them", async () => {
+      const ORPHAN = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+      const { done, calls } = save({
+        listing: [{ deviceSlug: ORPHAN, face: "front", ext: "png", size: 9 }],
+      });
+      await done;
+
+      expect(calls.find(isFrontPut)?.revision).toBe(BASE_REVISION);
+      const orphanDelete = calls.find((c) => c.method === "DELETE");
+      expect(orphanDelete?.revision).toBe(SAVED_REVISION);
+    });
+
+    it("a save from a stale base re-uploads under the revision it wrote", async () => {
+      const { done, calls } = save({
+        assetStatus: (method, _url, revision) =>
+          method === "PUT" && revision === BASE_REVISION ? 409 : undefined,
+      });
+      await done;
+
+      const lastFrontPut = calls.findLastIndex(isFrontPut);
+      expect(lastFrontPut).toBeGreaterThan(calls.findIndex(isYamlPut));
+      expect(calls[lastFrontPut]?.revision).toBe(SAVED_REVISION);
+    });
+
+    it("rejects the save when a newer save lands before its asset writes finish", async () => {
+      const { done } = save({
+        assetStatus: (method, _url, _rev, yamlSaved) =>
+          method === "PUT" && yamlSaved
+            ? 409
+            : method === "PUT"
+              ? 404
+              : undefined,
+      });
+
+      await expect(done).rejects.toMatchObject({ statusCode: 409 });
+    });
+  });
+
+  // #3730: a type deleted and re-created under the same slug must not inherit
+  // the old type's on-disk faces.
+  it("deletes on-disk faces of a removed type even when a type with that slug is back", async () => {
+    const { fetchMock, calls } = makeRoutedFetch({
+      listing: [
+        { deviceSlug: "server-1u", face: "front", ext: "png", size: 16 },
+        { deviceSlug: "server-1u", face: "rear", ext: "png", size: 16 },
+      ],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await saveLayoutToServer(
+      createTestLayout({
+        metadata: { id: SERVER_UUID },
+        device_types: [createTestDeviceType("server-1u")],
+      }),
+      imageMap([]),
+      null,
+      new Set(["server-1u/front", "server-1u/rear"]),
+    );
+
+    const deleted = calls
+      .filter((c) => c.method === "DELETE")
+      .map((c) => c.url.split("/").slice(-2).join("/"));
+    expect(deleted.sort()).toEqual(["server-1u/front", "server-1u/rear"]);
   });
 });

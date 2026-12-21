@@ -469,6 +469,35 @@ describe("loadSavedLayout server-mode image eager-fetch", () => {
     expect(failedKeys).toContain(key);
     expect(failedImagesCount).toBeGreaterThan(0);
   });
+
+  // #3730: a snapshot taken after migration carries face references but no
+  // embedded bytes, so restore must hydrate from the current asset store.
+  it("hydrates a restored snapshot's faces from the current asset store", async () => {
+    const yaml = await serverLayoutYaml();
+    vi.stubGlobal("fetch", routedFetch(yaml));
+
+    const { images, failedImagesCount } = await loadSnapshot(
+      UUID,
+      "my-layout~20260615-143005.yaml",
+    );
+
+    expect(
+      images.get(placementKey(UUID, DEVICE_ID))?.front?.blob,
+    ).toBeInstanceOf(Blob);
+    expect(failedImagesCount).toBe(0);
+  });
+
+  it("reports a restored snapshot's faces that are gone from the asset store", async () => {
+    const yaml = await serverLayoutYaml();
+    vi.stubGlobal("fetch", routedFetch(yaml, { failAsset: true }));
+
+    const { failedKeys } = await loadSnapshot(
+      UUID,
+      "my-layout~20260615-143005.yaml",
+    );
+
+    expect(failedKeys).toContain(placementKey(UUID, DEVICE_ID));
+  });
 });
 
 describe("loadSnapshot", () => {

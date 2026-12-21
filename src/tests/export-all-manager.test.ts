@@ -13,7 +13,7 @@ import {
 } from "$lib/storage/manager.svelte";
 import { setApiAvailable } from "$lib/storage/availability.svelte";
 import { listSavedLayouts, loadSavedLayout } from "$lib/storage/api";
-import { resetToastStore } from "$lib/stores/toast.svelte";
+import { getToastStore, resetToastStore } from "$lib/stores/toast.svelte";
 import { resetImageStore } from "$lib/stores/images.svelte";
 import { createMultiLayoutArchive } from "$lib/utils/archive";
 import { SCHEMA_VERSION } from "$lib/schemas/migrations";
@@ -150,6 +150,26 @@ describe("handleExportAll", () => {
       // Portable-copy framing must not move the backup boundary.
       expect(store.changesSinceExport).toBe(before);
       expect(store.hasEverExported).toBe(false);
+    });
+
+    // #3730: a face that could not be fetched is missing from the archive, so
+    // the copy must not be announced as complete.
+    it("warns when the archive is missing images that could not be read", async () => {
+      getLayoutStore().addRack("Rack", 42);
+      getLayoutStore().markClean();
+      mockedList.mockResolvedValue([
+        item("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "One"),
+      ]);
+      mockedLoad.mockResolvedValue({ ...loaded("One"), failedImagesCount: 2 });
+
+      const ok = await handleExportAll();
+
+      expect(ok).toBe(true);
+      const toasts = getToastStore().toasts;
+      expect(toasts.some((t) => t.type === "success")).toBe(false);
+      expect(
+        toasts.some((t) => t.type === "warning" && /2 images/.test(t.message)),
+      ).toBe(true);
     });
 
     it("does nothing when the server has no exportable layouts", async () => {
