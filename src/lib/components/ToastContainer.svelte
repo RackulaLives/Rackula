@@ -44,12 +44,6 @@
     pointer-events: auto;
   }
 
-  @container canvas-region (max-width: 640px) {
-    .toast-container {
-      bottom: var(--canvas-control-clearance-narrow);
-    }
-  }
-
   /* Mobile (matches the layout breakpoint, viewport <= 1024px): lift the stack
 	   above the fixed bottom nav and the safe-area inset so it is never hidden
 	   behind the nav. */
@@ -63,6 +57,14 @@
 
     .toast-container :global(.toast) {
       max-width: min(420px, calc(100vw - 2 * var(--space-4)));
+    }
+  }
+
+  /* Narrow canvas (<= 640px): the help button lifts, so the stack lifts above
+     it. Kept after the mobile rule so it wins on source order if both match. */
+  @container canvas-region (max-width: 640px) {
+    .toast-container {
+      bottom: var(--canvas-control-clearance-narrow);
     }
   }
 </style>

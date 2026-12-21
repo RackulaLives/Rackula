@@ -419,7 +419,8 @@
   );
   --canvas-help-lift: calc(var(--touch-target-min) * 2 + var(--space-3));
   --canvas-control-clearance: calc(
-    var(--space-3) + var(--canvas-control-size) + var(--space-2)
+    max(var(--space-3), env(safe-area-inset-bottom, 0px)) +
+      var(--canvas-control-size) + var(--space-2)
   );
   --canvas-control-clearance-narrow: calc(
     var(--canvas-help-lift) + var(--canvas-control-size) + var(--space-2)
