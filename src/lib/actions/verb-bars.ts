@@ -95,7 +95,9 @@ export function getSelectionVerbsWithState(
 ): SelectionVerbItem[] {
   let ids: ActionId[];
 
-  if (ctx.isDeviceSelected) {
+  if (isMultiDeviceContext(ctx)) {
+    ids = MULTI_DEVICE_VERB_IDS;
+  } else if (ctx.isDeviceSelected) {
     ids = DEVICE_VERB_IDS;
   } else if (ctx.isRackSelected) {
     ids = RACK_VERB_IDS;

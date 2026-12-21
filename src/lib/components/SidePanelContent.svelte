@@ -285,6 +285,7 @@
   /* Matches EditPanelActions' ghost-danger Remove from Rack button. */
   .btn-remove-selection {
     align-self: flex-start;
+    min-height: var(--touch-target-min);
     padding: var(--space-1-5) var(--space-3);
     background: transparent;
     border: 1px solid var(--colour-error);

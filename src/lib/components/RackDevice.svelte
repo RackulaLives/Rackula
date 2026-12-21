@@ -533,6 +533,7 @@
             slug: device.slug,
             position,
             face: currentFace,
+            additive: event.ctrlKey || event.metaKey,
           },
         }),
       );

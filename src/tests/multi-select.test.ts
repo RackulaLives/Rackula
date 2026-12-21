@@ -267,6 +267,20 @@ describe("multi-select: group delete", () => {
     expect(sel.hasSelection).toBe(false);
   });
 
+  it("the undo label counts only devices actually removed", () => {
+    const { layout, rackId, ids } = setupRack([{ u: 2 }, { u: 5 }, { u: 8 }]);
+    expect(
+      layout.removeDevicesFromRack(rackId, [ids[0]!, ids[0]!, "gone", ids[2]!]),
+    ).toBe(2);
+    expect(layout.undoDescription).toBe("Undo: Remove 2 devices");
+  });
+
+  it("removing nothing records no undo step", () => {
+    const { layout, rackId } = setupRack([{ u: 2 }]);
+    expect(layout.removeDevicesFromRack(rackId, ["gone"])).toBe(0);
+    expect(layout.canUndo).toBe(false);
+  });
+
   it("one undo restores every deleted device and redo removes them again", () => {
     const { layout, rackId, ids } = setupRack([{ u: 2 }, { u: 5 }, { u: 8 }]);
     expect(layout.removeDevicesFromRack(rackId, [ids[0]!, ids[2]!])).toBe(2);

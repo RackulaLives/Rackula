@@ -993,9 +993,16 @@ export function createLayoutStore(
     rackId: string,
     deviceIds: readonly string[],
   ): number {
+    // Only ids present in the rack, once each, so the undo label counts what
+    // is actually removed.
+    const rackDevices = getRackById(rackId)?.devices ?? [];
+    const ids = deviceIds.filter(
+      (id, i) =>
+        deviceIds.indexOf(id) === i && rackDevices.some((d) => d.id === id),
+    );
     let removed = 0;
-    history.group(`Remove ${deviceIds.length} devices`, () => {
-      for (const id of deviceIds) {
+    history.group(`Remove ${ids.length} devices`, () => {
+      for (const id of ids) {
         const index = getRackById(rackId)?.devices.findIndex(
           (d) => d.id === id,
         );

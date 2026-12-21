@@ -86,13 +86,15 @@ export function createHistoryStore() {
    */
   function group<T>(description: string, fn: () => T): T {
     if (groupBuffer) return fn();
-    getToastStore().dismissUndoToasts();
     const buffer: Command[] = [];
     groupBuffer = buffer;
     try {
       return fn();
     } finally {
       groupBuffer = null;
+      // Like execute(), a new top of the undo stack retires any undo toast. An
+      // empty group records nothing, so it leaves the toast alone.
+      if (buffer.length > 0) getToastStore().dismissUndoToasts();
       if (buffer.length === 1) {
         push(buffer[0]!);
       } else if (buffer.length > 1) {
