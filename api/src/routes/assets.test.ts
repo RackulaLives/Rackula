@@ -209,3 +209,50 @@ describe("GET /assets/:layoutId listing", () => {
     expect(body.assets.length).toBeGreaterThan(0);
   });
 });
+
+describe("asset writes guarded by the layout revision (#3730)", () => {
+  async function currentRevision(): Promise<string> {
+    const res = await app.request(`/layouts/${LAYOUT_UUID}`);
+    expect(res.status).toBe(200);
+    const revision = res.headers.get("X-Rackula-Updated-At");
+    expect(revision).toBeTruthy();
+    return revision as string;
+  }
+
+  async function guardedRequest(
+    method: "PUT" | "DELETE",
+    revision: string,
+  ): Promise<Response> {
+    return await app.request(`/assets/${LAYOUT_UUID}/${DEVICE_SLUG}/front`, {
+      method,
+      headers: {
+        "X-Rackula-Updated-At": revision,
+        ...(method === "PUT" ? { "Content-Type": "image/png" } : {}),
+      },
+      body: method === "PUT" ? pngBytes() : undefined,
+    });
+  }
+
+  it("accepts a PUT and a DELETE that carry the current revision", async () => {
+    const revision = await currentRevision();
+    expect((await guardedRequest("PUT", revision)).status).toBe(200);
+    expect((await guardedRequest("DELETE", revision)).status).toBe(200);
+  });
+
+  it("rejects a PUT from a stale revision with 409 and writes nothing", async () => {
+    const res = await guardedRequest("PUT", "2000-01-01T00:00:00.000Z");
+    expect(res.status).toBe(409);
+    expect(await assetFileCount()).toBe(0);
+  });
+
+  it("rejects a DELETE from a stale revision with 409 and keeps the face", async () => {
+    expect((await putAsset(pngBytes(), "image/png")).status).toBe(200);
+    const res = await guardedRequest("DELETE", "2000-01-01T00:00:00.000Z");
+    expect(res.status).toBe(409);
+    expect(await assetFileCount()).toBe(1);
+  });
+
+  it("leaves unguarded writes from older clients unchanged", async () => {
+    expect((await putAsset(pngBytes(), "image/png")).status).toBe(200);
+  });
+});
