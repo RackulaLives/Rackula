@@ -15,6 +15,8 @@ import {
   createTestRack,
   createTestDeviceType,
   createTestDevice,
+  createTestContainerType,
+  createTestContainerChild,
 } from "./factories";
 
 const baseOptions: ExportOptions = {
@@ -163,5 +165,149 @@ describe("device label over an export image (#3542)", () => {
     expect(labels.slice(0, -1).some((el) => el.hasAttribute("stroke"))).toBe(
       true,
     );
+  });
+});
+
+describe("rear-mounted half-depth export images (#3563)", () => {
+  const SLUG_FRONT = "data:image/png;base64,SLUGFRONT";
+  const PLACEMENT_REAR = "data:image/png;base64,PLACEMENTREAR";
+
+  function exportHalfDepthRear(
+    images: ImageStoreMap,
+    exportView: "rear" | "both",
+  ): string[] {
+    const deviceType = createTestDeviceType({
+      slug: "mini-pc",
+      u_height: 1,
+      is_full_depth: false,
+    });
+    const placed = createTestDevice({
+      id: "dev-1",
+      device_type: "mini-pc",
+      position: 5,
+      face: "rear",
+    });
+    const rack = createTestRack({ devices: [placed] });
+    return imageHrefs(
+      generateExportSVG(
+        [rack],
+        [deviceType],
+        { ...baseOptions, exportView },
+        images,
+      ),
+    );
+  }
+
+  it("rear view exports the front image of a rear-mounted half-depth device", () => {
+    const images: ImageStoreMap = new Map();
+    images.set("mini-pc", {
+      front: { dataUrl: SLUG_FRONT, filename: "front.png" },
+    });
+    expect(exportHalfDepthRear(images, "rear")).toContain(SLUG_FRONT);
+  });
+
+  it("keeps a workaround placement rear image", () => {
+    const images: ImageStoreMap = new Map();
+    images.set("placement-dev-1", {
+      rear: { dataUrl: PLACEMENT_REAR, filename: "rear.png" },
+    });
+    images.set("mini-pc", {
+      front: { dataUrl: SLUG_FRONT, filename: "front.png" },
+    });
+    const hrefs = exportHalfDepthRear(images, "rear");
+    expect(hrefs).toContain(PLACEMENT_REAR);
+    expect(hrefs).not.toContain(SLUG_FRONT);
+  });
+
+  it("both view uses the flipped face for the rear half", () => {
+    const images: ImageStoreMap = new Map();
+    images.set("mini-pc", {
+      front: { dataUrl: SLUG_FRONT, filename: "front.png" },
+    });
+    expect(exportHalfDepthRear(images, "both")).toContain(SLUG_FRONT);
+  });
+  it("a child in a rear-mounted half-depth container uses the container's face", () => {
+    // The canvas takes a child's image face from its container, so the child's
+    // own stored face and depth must not change which image is exported.
+    const containerType = createTestContainerType({
+      slug: "shelf",
+      u_height: 2,
+      is_full_depth: false,
+    });
+    const childType = createTestDeviceType({ slug: "nuc", u_height: 1 });
+    const rack = createTestRack({
+      devices: [
+        createTestDevice({
+          id: "shelf-1",
+          device_type: "shelf",
+          position: 5,
+          face: "rear",
+        }),
+        createTestContainerChild({
+          device_type: "nuc",
+          container_id: "shelf-1",
+          slot_id: "slot-left",
+        }),
+      ],
+    });
+    const images: ImageStoreMap = new Map();
+    images.set("nuc", {
+      front: { dataUrl: SLUG_FRONT, filename: "front.png" },
+    });
+    const hrefs = imageHrefs(
+      generateExportSVG(
+        [rack],
+        [containerType, childType],
+        { ...baseOptions, exportView: "rear" },
+        images,
+      ),
+    );
+    expect(hrefs).toContain(SLUG_FRONT);
+  });
+  it("a child in a full-depth container stored as rear keeps its front image in the front view", () => {
+    // The child inherits the container's stored face ("rear") and is half
+    // depth, but a full-depth container is not flipped, so neither is its child.
+    const CHILD_REAR = "data:image/png;base64,CHILDREAR";
+    const containerType = createTestContainerType({
+      slug: "chassis",
+      u_height: 2,
+      is_full_depth: true,
+    });
+    const childType = createTestDeviceType({
+      slug: "blade",
+      u_height: 1,
+      is_full_depth: false,
+    });
+    const rack = createTestRack({
+      devices: [
+        createTestDevice({
+          id: "chassis-1",
+          device_type: "chassis",
+          position: 5,
+          face: "rear",
+        }),
+        createTestContainerChild({
+          device_type: "blade",
+          container_id: "chassis-1",
+          slot_id: "slot-left",
+          face: "rear",
+        }),
+      ],
+    });
+    const images: ImageStoreMap = new Map();
+    images.set("blade", {
+      front: { dataUrl: SLUG_FRONT, filename: "front.png" },
+      rear: { dataUrl: CHILD_REAR, filename: "rear.png" },
+    });
+    const hrefs = imageHrefs(
+      generateExportSVG(
+        [rack],
+        [containerType, childType],
+        { ...baseOptions, exportView: "front" },
+        images,
+      ),
+    );
+    expect(hrefs).toContain(SLUG_FRONT);
+    expect(hrefs).not.toContain(CHILD_REAR);
   });
 });
