@@ -4,6 +4,37 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Calendar Versioning](https://calver.org/).
 
+## [26.12.1] - 2026-12-20
+
+### Six digits
+
+One of the busybox fixes in this release is CVE-2026-124747. They used to have four digits. This release is security patches and dependency updates. Features are next, as long as skynet hasn't been created yet.
+
+### This release
+
+Self-host images pick up two busybox security fixes, and 54 dependency updates land, including hono 5 in the API. Rear-mounted half-depth devices show their front image from the rear, on the canvas and in exports. Custom device-type images save to disk in server mode, LXC installs run in server storage mode, and there is a new IBM brand pack.
+
+### Added
+
+- IBM brand pack with 46 devices, including the Storwize V3500 to V7000 enclosure family, FlashSystem, SAN Volume Controller and System x (PR #3673)
+- Brand icons for Juniper, Eaton, Vertiv and KWS (#3045, PR #3728)
+
+### Fixed
+
+- A half-depth device mounted on the rear shows its front image in the rear view (#3563, PR #3711)
+- SVG, PNG and PDF exports draw the same image as the canvas for rear-mounted half-depth devices, and a Rear Image added as a workaround before this fix stays visible (PR #3729)
+- In server storage mode, images on custom device types are saved to disk instead of embedded in the layout, so layouts with device photos save again (PR #3727, from PR #3582)
+- LXC installs and updates through community-scripts now run in server storage mode (#2060, PR #3635)
+
+### Security
+
+- Self-host images pin busybox, busybox-binsh and ssl_client for CVE-2026-38754 and CVE-2026-124747 (code-scanning #143 to #154, PR #3732)
+
+### Technical
+
+- The LXC smoke test runs upstream's live community-scripts, and a nightly job tests `main` against them. The in-repo copies are removed (#3382, PR #3635)
+- Dependency updates across hono, ws, semver, cross-spawn, development tooling and GitHub Actions (54 PRs)
+
 ## [26.11.1] - 2026-11-08
 
 ### THE LABELS WERE ALWAYS WHITE

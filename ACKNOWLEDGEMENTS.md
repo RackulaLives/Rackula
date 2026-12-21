@@ -96,6 +96,12 @@ To add yourself to this list, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Contributors who made merged pull requests in each release. For the full contributors table, see above.
 
+### v26.12.1
+
+- @darknesshyper: fix: show a rear-mounted half-depth device's front image in the rear … (#3711)
+- @silversword411: feat: add IBM brand pack with Storwize family (#3673)
+- @larsony99: fix: save custom device-type images to disk in server mode (#3582, landed in #3727)
+
 ### v26.10.1
 
 - @githappens: feat: export connections as a CSV patch list (#1940) (#3472, #3471, #3470)
