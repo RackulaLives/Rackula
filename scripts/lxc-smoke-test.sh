@@ -438,7 +438,9 @@ EOF
     grep -q '^function update_script()' "$TMPD/update_script.sh" ||
       die "update_script not found in upstream ct/rackula.sh"
   fi
-  ct_exec "$id" 'apt-get update -qq && apt-get install -y -qq curl ca-certificates tar >/dev/null' ||
+  # unzip: upstream's installer runs bun.sh/install, which needs it, and the Debian 13
+  # template does not ship it. Drop it once community-scripts/ProxmoxVE#19526 merges.
+  ct_exec "$id" 'apt-get update -qq && apt-get install -y -qq curl ca-certificates tar unzip >/dev/null' ||
     die "failed to install base tools in CT $id"
   ct_push "$id" "$TMPD/cs-core.tar.gz" /root/cs-core.tar.gz
   ct_exec "$id" 'mkdir -p /root/cs-core && tar -xzf /root/cs-core.tar.gz -C /root/cs-core' ||
