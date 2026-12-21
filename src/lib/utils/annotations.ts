@@ -14,6 +14,7 @@ import {
 } from "$lib/constants/layout";
 import { toHumanUnits } from "$lib/utils/position";
 import { effectiveFace } from "$lib/utils/effective-face";
+import { slotsInGridOrder } from "$lib/utils/slot-geometry";
 
 export interface Annotation {
   id: string;
@@ -63,45 +64,71 @@ function getAnnotationY(
   return deviceTopY + (uHeight * U_HEIGHT_PX) / 2;
 }
 
+function onFace(
+  device: PlacedDevice,
+  deviceType: DeviceType | undefined,
+  faceFilter: "front" | "rear" | undefined,
+): boolean {
+  if (!faceFilter) return true;
+  const face = effectiveFace(device, deviceType);
+  return face === "both" || face === faceFilter;
+}
+
+/**
+ * Build one label per rail device.
+ *
+ * @param deviceTypes - Device types keyed by slug
+ */
 export function buildAnnotations(
   rack: Rack,
-  deviceLibrary: DeviceType[],
+  deviceTypes: Map<string, DeviceType>,
   field: AnnotationField,
   faceFilter?: "front" | "rear",
 ): Annotation[] {
-  const deviceTypeMap = new Map(deviceLibrary.map((dt) => [dt.slug, dt]));
-
   // A carrier child's position is relative to its carrier, so it has no rack
   // row of its own: its value labels the carrier's row instead (#3731).
+  // Children are filtered by their own effective face, as on the canvas.
   const childrenByContainer = new Map<string, PlacedDevice[]>();
   for (const device of rack.devices) {
     if (!device.container_id) continue;
+    if (!onFace(device, deviceTypes.get(device.device_type), faceFilter)) {
+      continue;
+    }
     const siblings = childrenByContainer.get(device.container_id) ?? [];
     siblings.push(device);
     childrenByContainer.set(device.container_id, siblings);
   }
 
   // Full-depth devices occupy both faces, so they annotate on either side.
-  // Children follow their carrier's face.
-  const railDevices = rack.devices.filter((d) => {
-    if (d.container_id) return false;
-    if (!faceFilter) return true;
-    const face = effectiveFace(d, deviceTypeMap.get(d.device_type));
-    return face === "both" || face === faceFilter;
-  });
+  const railDevices = rack.devices.filter(
+    (d) =>
+      !d.container_id && onFace(d, deviceTypes.get(d.device_type), faceFilter),
+  );
 
   return railDevices.map((device) => {
-    const deviceType = deviceTypeMap.get(device.device_type);
+    const deviceType = deviceTypes.get(device.device_type);
     const uHeight = deviceType?.u_height ?? 1;
-    const childValues = (childrenByContainer.get(device.id) ?? [])
+    // Children read in the carrier's slot grid order: bottom row first, left
+    // to right.
+    const slotOrder = new Map(
+      slotsInGridOrder(deviceType?.slots ?? []).map((slot, i) => [slot.id, i]),
+    );
+    const slotIndex = (child: PlacedDevice) =>
+      slotOrder.get(child.slot_id ?? "") ?? slotOrder.size;
+    const childValues = [...(childrenByContainer.get(device.id) ?? [])]
+      .sort((a, b) => slotIndex(a) - slotIndex(b) || a.position - b.position)
       .map((child) =>
-        getAnnotationValue(child, deviceTypeMap.get(child.device_type), field),
+        getAnnotationValue(child, deviceTypes.get(child.device_type), field),
       )
       .filter(Boolean);
-    const value =
-      childValues.length > 0
-        ? childValues.join(", ")
-        : getAnnotationValue(device, deviceType, field);
+    const [firstChild] = childValues;
+    let value = getAnnotationValue(device, deviceType, field);
+    if (firstChild) {
+      value =
+        childValues.length > 1
+          ? `${firstChild} +${childValues.length - 1}`
+          : firstChild;
+    }
     return {
       id: device.id,
       value: value || "—",

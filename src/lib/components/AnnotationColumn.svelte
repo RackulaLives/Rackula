@@ -53,8 +53,12 @@
     RACK_PADDING_HIDDEN + RAIL_WIDTH * 2 + rack.height * U_HEIGHT_PX,
   );
 
+  const deviceTypes = $derived(
+    new Map(deviceLibrary.map((dt) => [dt.slug, dt])),
+  );
+
   const annotations = $derived(
-    buildAnnotations(rack, deviceLibrary, annotationField, faceFilter),
+    buildAnnotations(rack, deviceTypes, annotationField, faceFilter),
   );
 
   // Truncate long values
