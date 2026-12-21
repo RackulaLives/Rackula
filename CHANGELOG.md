@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Calendar Versioning](https://calver.org/).
 
-## [26.12.1] - 2026-12-20
+## [26.12.2] - 2026-12-20
 
 ### Six digits
 
@@ -32,6 +32,7 @@ Self-host images pick up two busybox security fixes, and 54 dependency updates l
 
 ### Technical
 
+- The LXC smoke test installs unzip in its test container, which upstream's Bun install needs on the Debian 13 template. v26.12.1 stopped at this gate and was not promoted (PR #3734)
 - The LXC smoke test runs upstream's live community-scripts, and a nightly job tests `main` against them. The in-repo copies are removed (#3382, PR #3635)
 - Dependency updates across hono, ws, semver, cross-spawn, development tooling and GitHub Actions (54 PRs)
 

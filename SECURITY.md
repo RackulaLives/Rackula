@@ -6,8 +6,8 @@ Rackula is currently in active development. Security updates are applied to the 
 
 | Version   | Supported          |
 | --------- | ------------------ |
-| 26.12.1   | :white_check_mark: |
-| < 26.12.1 | :x:                |
+| 26.12.2   | :white_check_mark: |
+| < 26.12.2 | :x:                |
 
 ## Reporting a Vulnerability
 

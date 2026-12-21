@@ -96,7 +96,7 @@ To add yourself to this list, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Contributors who made merged pull requests in each release. For the full contributors table, see above.
 
-### v26.12.1
+### v26.12.2
 
 - @darknesshyper: fix: show a rear-mounted half-depth device's front image in the rear … (#3711)
 - @silversword411: feat: add IBM brand pack with Storwize family (#3673)
