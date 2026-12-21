@@ -19,14 +19,18 @@
   /* Anchored to the bottom-center of the canvas region (#2637): the conventional,
 	   least-occluding spot for transient system feedback. Positioned absolutely
 	   within the canvas region (its nearest positioned ancestor) so it centers over
-	   the canvas, clear of the side panels and the bottom-left view controls. The
-	   stack is bottom-anchored and grows upward: the newest toast sits at the bottom
-	   (closest to its source) and older toasts push up as they accumulate. */
+	   the canvas, clear of the side panels. The stack is bottom-anchored and grows
+	   upward: the newest toast sits at the bottom (closest to its source) and older
+	   toasts push up as they accumulate.
+
+	   The stack sits above the bottom row of canvas controls (zoom cluster, help),
+	   and above the lifted help button on a narrow canvas, so a toast never covers
+	   a corner control (#3608). */
   .toast-container {
     position: absolute;
-    bottom: var(--space-3);
-    left: 50%;
-    transform: translateX(-50%);
+    bottom: var(--canvas-control-clearance);
+    left: var(--space-3);
+    right: var(--space-3);
     z-index: var(--z-toast);
     display: flex;
     flex-direction: column;
@@ -36,7 +40,14 @@
   }
 
   .toast-container :global(.toast) {
+    max-width: min(420px, 100%);
     pointer-events: auto;
+  }
+
+  @container canvas-region (max-width: 640px) {
+    .toast-container {
+      bottom: var(--canvas-control-clearance-narrow);
+    }
   }
 
   /* Mobile (matches the layout breakpoint, viewport <= 1024px): lift the stack

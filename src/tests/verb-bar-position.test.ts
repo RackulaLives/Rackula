@@ -210,3 +210,84 @@ describe("computeVerbBarPosition - flip-below viewport clamping", () => {
     expect(result.top).toBe(target.bottom + VERB_BAR_MARGIN);
   });
 });
+
+describe("computeVerbBarPosition - reserved areas (#3608)", () => {
+  const viewport: Size = { width: 1280, height: 800 };
+  const bar: Size = { width: 180, height: 36 };
+  // Lower-left zoom cluster and lower-right help button.
+  const zoomCluster = makeRect(736, 12, 260, 54);
+  const helpButton = makeRect(736, 1214, 54, 54);
+
+  function intersects(a: Rect, b: Rect): boolean {
+    return (
+      a.left < b.right &&
+      a.left + a.width > b.left &&
+      a.top < b.bottom &&
+      a.top + a.height > b.top
+    );
+  }
+
+  function barRect(result: { left: number; top: number }): Rect {
+    return makeRect(result.top, result.left, bar.width, bar.height);
+  }
+
+  it("keeps the unreserved position when nothing is in the way", () => {
+    const base = input({ bar, viewport });
+    const plain = computeVerbBarPosition(base);
+    const reserved = computeVerbBarPosition({
+      ...base,
+      reserved: [zoomCluster, helpButton],
+    });
+    expect(reserved).toEqual(plain);
+  });
+
+  it("moves a tall rack's flipped bar off the zoom cluster at rest", () => {
+    // A fitted rack whose top is near the viewport top and bottom below the
+    // fold: the bar flips below and clamps to the bottom edge, over the zoom
+    // cluster, unless the cluster is reserved.
+    const target = makeRect(40, 20, 300, 900);
+    const result = computeVerbBarPosition(
+      input({ target, bar, viewport, reserved: [zoomCluster, helpButton] }),
+    );
+    expect(result.visible).toBe(true);
+    expect(intersects(barRect(result), zoomCluster)).toBe(false);
+    expect(intersects(barRect(result), helpButton)).toBe(false);
+  });
+
+  it("leaves a corner control reachable when the target is panned into that corner", () => {
+    // Target panned into the lower-right corner, level with the help button,
+    // so the default above placement would sit on the button.
+    const target = makeRect(750, 1180, 80, 24);
+    const result = computeVerbBarPosition(
+      input({ target, bar, viewport, reserved: [zoomCluster, helpButton] }),
+    );
+    expect(intersects(barRect(result), helpButton)).toBe(false);
+    expect(result.left).toBeGreaterThanOrEqual(VERB_BAR_MARGIN);
+    expect(result.left + bar.width).toBeLessThanOrEqual(
+      viewport.width - VERB_BAR_MARGIN,
+    );
+  });
+
+  it("avoids covering the target when it moves off a reserved area", () => {
+    // A device level with the zoom cluster: the default above placement would
+    // overlap the cluster, and the bar must not land on the device instead.
+    const target = makeRect(760, 60, 120, 24);
+    const result = computeVerbBarPosition(
+      input({ target, bar, viewport, reserved: [zoomCluster] }),
+    );
+    expect(intersects(barRect(result), zoomCluster)).toBe(false);
+    expect(intersects(barRect(result), target)).toBe(false);
+  });
+
+  it("stays within the viewport when every candidate is blocked", () => {
+    const everything = makeRect(0, 0, viewport.width, viewport.height);
+    const result = computeVerbBarPosition(
+      input({ bar, viewport, reserved: [everything] }),
+    );
+    expect(result.visible).toBe(true);
+    expect(result.top).toBeGreaterThanOrEqual(VERB_BAR_MARGIN);
+    expect(result.top + bar.height).toBeLessThanOrEqual(
+      viewport.height - VERB_BAR_MARGIN,
+    );
+  });
+});

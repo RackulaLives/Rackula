@@ -567,9 +567,11 @@
     }
   }
 
+  /* Bottom-anchored above the canvas control row so it never covers the zoom
+     cluster or help button (#3608). */
   .onboarding-hint {
     position: absolute;
-    bottom: var(--space-6, 24px);
+    bottom: var(--canvas-control-clearance);
     left: 50%;
     transform: translateX(-50%);
     display: flex;
@@ -587,6 +589,12 @@
        show the verb bar in this same lower-canvas area, and the hint must
        never render hidden behind it. */
     z-index: var(--z-hint);
+  }
+
+  @container canvas-region (max-width: 640px) {
+    .onboarding-hint {
+      bottom: var(--canvas-control-clearance-narrow);
+    }
   }
 
   .hint-dismiss {

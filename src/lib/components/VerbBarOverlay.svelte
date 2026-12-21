@@ -43,6 +43,8 @@
   import { getStorageMode } from "$lib/storage";
   import {
     anchorKeysForSelection,
+    CANVAS_CONTROL_ANCHOR_KEY,
+    lookupAnchors,
     resolveAnchor,
   } from "$lib/utils/anchor-registry";
 
@@ -245,6 +247,10 @@
       bar: { width: barRect.width, height: barRect.height },
       viewport: { width: window.innerWidth, height: window.innerHeight },
       scale: canvas.zoom,
+      // Keep the fixed canvas controls reachable (#3608).
+      reserved: lookupAnchors(CANVAS_CONTROL_ANCHOR_KEY).map((el) =>
+        el.getBoundingClientRect(),
+      ),
     });
 
     if (

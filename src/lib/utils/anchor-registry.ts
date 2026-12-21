@@ -32,6 +32,12 @@ export function rackAnchorKey(rackId: string): string {
   return `rack:${rackId}`;
 }
 
+/**
+ * Registry key shared by the fixed canvas controls (history, zoom cluster,
+ * help). The verb bar treats every element under it as a reserved area (#3608).
+ */
+export const CANVAS_CONTROL_ANCHOR_KEY = "canvas-control";
+
 /** Register an element under a key. Returns the unregister function. */
 export function registerAnchor(key: string, el: Element): () => void {
   const list = anchors.get(key);
@@ -68,6 +74,11 @@ export function lookupAnchor(key: string): Element | null {
     }
   }
   return best;
+}
+
+/** Every connected element registered under `key`. */
+export function lookupAnchors(key: string): Element[] {
+  return (anchors.get(key) ?? []).filter((el) => el.isConnected);
 }
 
 /**

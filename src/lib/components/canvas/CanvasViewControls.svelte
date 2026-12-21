@@ -19,6 +19,10 @@
   import { getToastStore } from "$lib/stores/toast.svelte";
   import { DISPLAY_MODE_LABELS, type DisplayMode } from "$lib/types";
   import { handleHelp } from "$lib/utils/dialog-actions";
+  import {
+    anchor,
+    CANVAS_CONTROL_ANCHOR_KEY,
+  } from "$lib/utils/anchor-registry";
   import Tooltip from "../Tooltip.svelte";
   import {
     IconFitAllBold,
@@ -79,6 +83,7 @@
   <div
     class="control-group control-group--history"
     class:control-group--below-banner={isPlacing}
+    {@attach anchor(CANVAS_CONTROL_ANCHOR_KEY)}
     role="group"
     aria-label="History actions"
   >
@@ -123,7 +128,12 @@
     </Tooltip>
   </div>
 
-  <div class="control-group" role="group" aria-label="View actions">
+  <div
+    class="control-group"
+    {@attach anchor(CANVAS_CONTROL_ANCHOR_KEY)}
+    role="group"
+    aria-label="View actions"
+  >
     <Tooltip text="Zoom out" position="top">
       {#snippet triggerChild({ props })}
         <button
@@ -207,7 +217,10 @@
     </Tooltip>
   </div>
 
-  <div class="control-group control-group--help">
+  <div
+    class="control-group control-group--help"
+    {@attach anchor(CANVAS_CONTROL_ANCHOR_KEY)}
+  >
     <Tooltip
       text={helpTooltip?.label ?? ""}
       shortcut={helpTooltip?.shortcut}
@@ -287,10 +300,10 @@
 
   /* A fitted rack's verb bar can sit along the bottom edge, and on a narrow
      canvas it reaches this corner, so lift the button above its row. The bar
-     follows its target, so panning can still bring it over this button. */
+     also treats this button as a reserved area and steps around it (#3608). */
   @container (max-width: 640px) {
     .control-group--help {
-      bottom: calc(var(--touch-target-min) * 2 + var(--space-3));
+      bottom: var(--canvas-help-lift);
     }
   }
 

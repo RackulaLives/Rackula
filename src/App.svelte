@@ -1024,6 +1024,9 @@
     overflow: hidden;
     /* Anchor the bottom-left CanvasViewControls to the canvas region. */
     position: relative;
+    /* Toasts and the onboarding hint query the canvas width to clear the help
+       button, which lifts on a narrow canvas (#3608). */
+    container: canvas-region / inline-size;
   }
 
   /* Note: Mobile overscroll prevention should be in global styles (index.html or app.css) */
