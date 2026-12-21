@@ -95,6 +95,8 @@ function makeRoutedFetch(opts?: {
     size: number;
   }>;
   failAssetPut?: boolean;
+  /** The YAML PUT reports that another save overtook the echoed base. */
+  diverged?: boolean;
   /**
    * Override the status of an asset PUT/DELETE. `yamlSaved` is true once the
    * YAML PUT has been answered, so a test can fail a write in one phase only.
@@ -144,6 +146,7 @@ function makeRoutedFetch(opts?: {
         JSON.stringify({
           id: SERVER_UUID,
           updatedAt: SAVED_REVISION,
+          diverged: opts?.diverged ?? false,
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
@@ -841,6 +844,25 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
         assetStatus: (method, _url, revision) =>
           method === "PUT" && revision === BASE_REVISION ? 409 : undefined,
       });
+      await done;
+
+      const lastFrontPut = calls.findLastIndex(isFrontPut);
+      expect(lastFrontPut).toBeGreaterThan(calls.findIndex(isYamlPut));
+      expect(calls[lastFrontPut]?.revision).toBe(SAVED_REVISION);
+    });
+
+    it("uploads each face once when no other save intervened", async () => {
+      const { done, calls } = save({});
+      await done;
+
+      // eslint-disable-next-line no-restricted-syntax -- a non-conflicting save uploads the face exactly once
+      expect(calls.filter(isFrontPut)).toHaveLength(1);
+    });
+
+    // Another save can upload its faces and its YAML between this save's face
+    // uploads and its YAML PUT. This YAML still wins, so its faces must win too.
+    it("re-uploads every face under the new revision when its base was overtaken", async () => {
+      const { done, calls } = save({ diverged: true });
       await done;
 
       const lastFrontPut = calls.findLastIndex(isFrontPut);

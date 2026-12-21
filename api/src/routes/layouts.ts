@@ -203,6 +203,9 @@ layouts.put("/:uuid", async (c) => {
       {
         id: result.id,
         updatedAt: result.updatedAt,
+        // True when the echoed updatedAt was overtaken by another save, so the
+        // client re-uploads its assets under the new revision (#3730).
+        diverged: result.diverged ?? false,
         message: result.isNew ? "Layout created" : "Layout updated",
       },
       result.isNew ? 201 : 200,

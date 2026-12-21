@@ -256,3 +256,30 @@ describe("asset writes guarded by the layout revision (#3730)", () => {
     expect((await putAsset(pngBytes(), "image/png")).status).toBe(200);
   });
 });
+
+describe("layout PUT reports an overtaken base (#3730)", () => {
+  const yamlBody = `version: "1.0.0"\nname: Test\nmetadata:\n  id: "${LAYOUT_UUID}"\n  name: "Test"\n  schema_version: "1.0.0"\nracks: []`;
+
+  async function save(echo?: string): Promise<{ diverged?: boolean }> {
+    const res = await app.request(`/layouts/${LAYOUT_UUID}`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "text/yaml",
+        ...(echo ? { "X-Rackula-Updated-At": echo } : {}),
+      },
+      body: yamlBody,
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as { diverged?: boolean };
+  }
+
+  it("is false when the echoed base is the stored revision", async () => {
+    const current = await app.request(`/layouts/${LAYOUT_UUID}`);
+    const echo = current.headers.get("X-Rackula-Updated-At") as string;
+    expect((await save(echo)).diverged).toBe(false);
+  });
+
+  it("is true when another save landed after the echoed base", async () => {
+    expect((await save("2000-01-01T00:00:00.000Z")).diverged).toBe(true);
+  });
+});

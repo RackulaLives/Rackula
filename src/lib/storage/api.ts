@@ -134,6 +134,8 @@ export interface SnapshotItem {
 const SaveLayoutResponseSchema = z.object({
   id: z.string().uuid(),
   updatedAt: z.string().datetime(),
+  /** Another save overtook the echoed base before this one landed (#3730). */
+  diverged: z.boolean().optional(),
 });
 
 export interface SaveLayoutResult {
@@ -590,8 +592,9 @@ async function uploadFacesBeforeYaml(
  * them: the in-memory image set can lag the layout (a face whose eager fetch
  * failed, or a working copy restored without images), and deleting a
  * referenced face would destroy the only copy (#3404). Removed faces are freed
- * before the deferred uploads, so an at-limit layout can swap one face for
- * another without tripping the 507.
+ * before `uploads` (the deferred faces, or every face when the base was
+ * overtaken), so an at-limit layout can swap one face for another without
+ * tripping the 507.
  *
  * Every write carries the revision this save's YAML PUT returned, so if a newer
  * save lands first the server refuses it (409) and the save rejects rather
@@ -602,7 +605,7 @@ async function uploadFacesBeforeYaml(
 async function reconcileAfterYaml(
   layoutId: string,
   diskFaces: DiskFace[],
-  deferred: DiskFace[],
+  uploads: DiskFace[],
   referencedFaces: Set<string>,
   revision: string,
 ): Promise<void> {
@@ -613,7 +616,7 @@ async function reconcileAfterYaml(
       await deleteAsset(layoutId, entry.deviceSlug, entry.face, revision);
     }
   }
-  for (const f of deferred) {
+  for (const f of uploads) {
     await putAsset(
       layoutId,
       f.deviceId,
@@ -764,7 +767,7 @@ export async function saveLayoutToServer(
     clearPreCarrierMigrationPending(uuid);
   }
 
-  let result: SaveLayoutResult;
+  let result: z.infer<typeof SaveLayoutResponseSchema>;
   try {
     const raw: unknown = await response.json();
     result = SaveLayoutResponseSchema.parse(raw);
@@ -782,11 +785,17 @@ export async function saveLayoutToServer(
   // save wrote. This runs before the function returns its success, so any
   // failed write throws and the caller never reaches a clean save state: the
   // layout stays dirty and the next autosave retries.
+  //
+  // When the base was overtaken (or unknown, so pre-YAML writes went
+  // unguarded), another save may have overwritten this save's faces between
+  // their upload and the YAML PUT. This YAML won, so every face is uploaded
+  // again under its revision.
   if (isServerMode) {
+    const baseOvertaken = lastKnownUpdatedAt === null || result.diverged;
     await reconcileAfterYaml(
       uuid,
       diskFaces,
-      deferredFaces,
+      baseOvertaken ? diskFaces : deferredFaces,
       referencedDiskFaces(layout, removedTypeFaces),
       result.updatedAt,
     );
