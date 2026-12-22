@@ -12,7 +12,11 @@ import {
   moveSelectedDeviceDown,
   toggleDeviceSelection,
 } from "$lib/actions/selection-actions";
-import { createTestContainerType, createTestDeviceType } from "./factories";
+import {
+  createTestContainerType,
+  createTestDevice,
+  createTestDeviceType,
+} from "./factories";
 import { toHumanUnits } from "$lib/utils/position";
 import type { DeviceFace } from "$lib/types";
 
@@ -238,6 +242,29 @@ describe("multi-select: group move", () => {
     expect(positionOf(rackId, ids[1]!)).toBe(7);
   });
 
+  it("rolls back when a step is refused by overlaps already in the data", () => {
+    const { layout, rackId, ids } = setupRack([{ u: 4 }]);
+    layout.addDeviceTypeRaw(
+      createTestDeviceType({
+        slug: "half-3u",
+        u_height: 3,
+        is_full_depth: false,
+      }),
+    );
+    // An imported layout can hold overlapping rail placements: U2-U4 overlaps
+    // the 1U device at U4.
+    layout.setActiveRack(rackId);
+    layout.placeDeviceRaw(
+      createTestDevice({ id: "big", device_type: "half-3u", position: 2 }),
+    );
+    layout.clearHistory();
+
+    expect(layout.moveDevicesBy(rackId, [ids[0]!, "big"], 1)).toBe(false);
+    expect(positionOf(rackId, ids[0]!)).toBe(4);
+    expect(positionOf(rackId, "big")).toBe(2);
+    expect(layout.canUndo).toBe(false);
+  });
+
   it("undo after switching racks still restores the moved rack", () => {
     const { layout, rackId, ids } = setupRack([{ u: 2 }, { u: 5 }]);
     const other = layout.addRack("Rack B", 20)!;
@@ -313,6 +340,32 @@ describe("multi-select: group delete", () => {
 
     expect(layout.removeDevicesFromRack(rackId, [ids[0]!, carrier.id])).toBe(3);
     expect(layout.getRackById(rackId)!.devices.length).toBe(0);
+  });
+
+  it("counts an explicitly requested carrier child once", () => {
+    const { layout, rackId, ids } = setupRack([{ u: 1 }]);
+    layout.addDeviceTypeRaw(
+      createTestContainerType({ slug: "blade-chassis", u_height: 4 }),
+    );
+    layout.addDeviceTypeRaw(
+      createTestDeviceType({
+        slug: "blade-server",
+        u_height: 1,
+        slot_width: 1,
+      }),
+    );
+    layout.placeDevice(rackId, "blade-chassis", 5, "front");
+    const devices = layout.getRackById(rackId)!.devices;
+    const carrier = devices[devices.length - 1]!;
+    layout.placeInContainer(rackId, "blade-server", carrier.id, "slot-left", 0);
+    const child = layout
+      .getRackById(rackId)!
+      .devices.find((d) => d.container_id === carrier.id)!;
+
+    expect(
+      layout.removeDevicesFromRack(rackId, [ids[0]!, carrier.id, child.id]),
+    ).toBe(3);
+    expect(layout.undoDescription).toBe("Undo: Remove 3 devices");
   });
 
   it("removing nothing records no undo step", () => {

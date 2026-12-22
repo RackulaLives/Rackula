@@ -972,15 +972,29 @@ export function createLayoutStore(
         id: d.id,
         newPositionU: toHumanUnits(d.position) + deltaU,
       }));
-    history.group(`Move ${ordered.length} devices`, () => {
-      for (const { id, newPositionU } of ordered) {
-        const index = getRackById(rackId)?.devices.findIndex(
-          (d) => d.id === id,
-        );
-        if (index === undefined || index < 0) continue;
-        moveDeviceRecorded(rackId, index, newPositionU);
-      }
-    });
+    // Preflight cannot see overlaps already in the data (an imported layout
+    // can hold them), so a step may still be refused. Throwing rolls the
+    // group back, keeping the move all or nothing.
+    const aborted = new Error("group move refused");
+    try {
+      history.group(`Move ${ordered.length} devices`, () => {
+        for (const { id, newPositionU } of ordered) {
+          const index = getRackById(rackId)?.devices.findIndex(
+            (d) => d.id === id,
+          );
+          if (
+            index === undefined ||
+            index < 0 ||
+            !moveDeviceRecorded(rackId, index, newPositionU)
+          ) {
+            throw aborted;
+          }
+        }
+      });
+    } catch (error) {
+      if (error === aborted) return false;
+      throw error;
+    }
     return true;
   }
 
@@ -1000,11 +1014,12 @@ export function createLayoutStore(
       (id, i) =>
         deviceIds.indexOf(id) === i && rackDevices.some((d) => d.id === id),
     );
-    const total =
-      ids.length +
-      rackDevices.filter(
-        (d) => d.container_id !== undefined && ids.includes(d.container_id),
-      ).length;
+    // Requested ids plus the children of requested carriers, each once.
+    const total = rackDevices.filter(
+      (d) =>
+        ids.includes(d.id) ||
+        (d.container_id !== undefined && ids.includes(d.container_id)),
+    ).length;
     const before = rackDevices.length;
     history.group(`Remove ${total} devices`, () => {
       for (const id of ids) {

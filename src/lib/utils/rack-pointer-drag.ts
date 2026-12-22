@@ -67,15 +67,20 @@ function isPointerOutsideSvg(
 // The devices a group drag moves (#3735), captured on the gesture's first
 // dragmove so a selection change mid-drag cannot widen or narrow it. Empty for
 // a single-device drag, null between gestures. Module-level because every
-// rack's listener sees the same gesture. Keyed by the dragged device so a
-// capture that outlived its gesture is never reused for another device.
-let gestureGroup: { deviceId: string; ids: string[] } | null = null;
+// rack's listener sees the same gesture. Keyed by the gesture id RackDevice
+// sends with each drag event, so a capture whose gesture was cut short (the
+// device removed mid-drag) is never reused by a later drag.
+let gestureGroup: { gestureId: string; ids: string[] } | null = null;
 
 /** Capture the gesture's group on its first event; later events reuse it. */
-function captureGestureGroup(rackId: string, deviceId: string): string[] {
-  if (gestureGroup?.deviceId !== deviceId) {
+function captureGestureGroup(
+  gestureId: string,
+  rackId: string,
+  deviceId: string,
+): string[] {
+  if (gestureGroup?.gestureId !== gestureId) {
     gestureGroup = {
-      deviceId,
+      gestureId,
       ids: isInMultiSelection(rackId, deviceId)
         ? [...getSelectionStore().selectedDeviceIds]
         : [],
@@ -103,7 +108,7 @@ export function attachPointerDragListeners(
    * dragged device on, and that U's offset from where the device sits now.
    */
   function groupDrag(
-    detail: { rackId: string; deviceIndex: number },
+    detail: { rackId: string; deviceIndex: number; gestureId?: string },
     svgElement: SVGSVGElement,
     clientX: number,
     clientY: number,
@@ -111,7 +116,11 @@ export function attachPointerDragListeners(
     const sourceRack = ctx.layoutStore.getRackById(detail.rackId);
     const dragged = sourceRack?.devices[detail.deviceIndex];
     if (!dragged) return null;
-    const ids = captureGestureGroup(detail.rackId, dragged.id);
+    const ids = captureGestureGroup(
+      detail.gestureId ?? "",
+      detail.rackId,
+      dragged.id,
+    );
     if (ids.length === 0) return null;
     const targetU = resolvePointerU(
       { svgElement, clientX, clientY },
@@ -126,7 +135,13 @@ export function attachPointerDragListeners(
     const dragged = ctx.layoutStore.getRackById(event.detail.rackId)?.devices[
       event.detail.deviceIndex
     ];
-    if (dragged) captureGestureGroup(event.detail.rackId, dragged.id);
+    if (dragged) {
+      captureGestureGroup(
+        event.detail.gestureId ?? "",
+        event.detail.rackId,
+        dragged.id,
+      );
+    }
 
     const svgElement = ctx.getSvgElement();
     if (!svgElement) return;

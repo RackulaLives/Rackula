@@ -293,6 +293,9 @@
   let longPressFired = $state(false);
   let pointerStartPos: { x: number; y: number } | null = $state(null);
   let activePointerId: number | null = $state(null);
+  // Identifies one press-to-release gesture in the drag events, so listeners
+  // never carry state from one drag into the next (#3735).
+  let gestureId = "";
 
   // A press that starts on a carrier child acts on that child, not on this
   // carrier (#3340): a tap selects the child and a drag moves it through the
@@ -600,6 +603,7 @@
     pointerStartPos = { x: event.clientX, y: event.clientY };
     pointerState = "pressing";
     activePointerId = event.pointerId;
+    gestureId = `${event.pointerId}:${event.timeStamp}`;
     longPressFired = false;
     pressedChild = child;
 
@@ -665,6 +669,7 @@
             device: subject.device,
             rackId,
             deviceIndex: subject.deviceIndex,
+            gestureId,
           },
         }),
       );
@@ -733,6 +738,7 @@
             device: subject.device,
             rackId,
             deviceIndex: subject.deviceIndex,
+            gestureId,
           },
         }),
       );

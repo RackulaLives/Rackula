@@ -81,8 +81,8 @@ export function createHistoryStore() {
 
   /**
    * Run fn so that every command it executes becomes one undo step. A nested
-   * group joins the outer one. Commands that ran before fn threw are still
-   * recorded, so undo can revert them.
+   * group joins the outer one. If fn throws, the commands it ran are undone
+   * in reverse and nothing is recorded, so the group is all or nothing.
    */
   function group<T>(description: string, fn: () => T): T {
     if (groupBuffer) return fn();
@@ -90,6 +90,11 @@ export function createHistoryStore() {
     groupBuffer = buffer;
     try {
       return fn();
+    } catch (error) {
+      groupBuffer = null;
+      [...buffer].reverse().forEach((cmd) => cmd.undo());
+      buffer.length = 0;
+      throw error;
     } finally {
       groupBuffer = null;
       // Like execute(), a new top of the undo stack retires any undo toast. An
