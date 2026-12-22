@@ -48,6 +48,11 @@ export interface VerbBarPositionInput {
   scale: number;
   /** Viewport-space rects the bar must not cover (fixed canvas controls). */
   reserved?: Rect[];
+  /**
+   * Viewport-space horizontal extent of the visible canvas. Side panels cover
+   * the rest of the window, so the bar stays within this span when given.
+   */
+  canvas?: { left: number; right: number };
 }
 
 export type VerbBarPlacement = "above" | "below";
@@ -83,16 +88,18 @@ export const VERB_BAR_FLIP_THRESHOLD = 80;
 export function computeVerbBarPosition(
   input: VerbBarPositionInput,
 ): VerbBarPosition {
-  const { target, bar, viewport, scale, reserved = [] } = input;
+  const { target, bar, viewport, scale, reserved = [], canvas } = input;
 
   if (scale < VERB_BAR_LOW_ZOOM_THRESHOLD) {
     return { visible: false, left: 0, top: 0, placement: "above" };
   }
 
-  const maxLeft = viewport.width - bar.width - VERB_BAR_MARGIN;
+  const minLeft = (canvas?.left ?? 0) + VERB_BAR_MARGIN;
+  const maxLeft =
+    (canvas?.right ?? viewport.width) - bar.width - VERB_BAR_MARGIN;
   const maxTop = viewport.height - bar.height - VERB_BAR_MARGIN;
   const clampLeft = (left: number) =>
-    Math.max(VERB_BAR_MARGIN, Math.min(left, maxLeft));
+    Math.max(minLeft, Math.min(left, maxLeft));
   // Clamp to the viewport. A tall target (e.g. a rack container) can have its
   // bottom far below the fold, which would otherwise push the bar off-screen
   // and out of reach.
@@ -106,7 +113,7 @@ export function computeVerbBarPosition(
   const aboveTop = target.top - VERB_BAR_MARGIN - bar.height;
   const belowTop = clampTop(target.bottom + VERB_BAR_MARGIN);
   const flip = aboveTop < VERB_BAR_FLIP_THRESHOLD;
-  const preferred = { left, top: flip ? belowTop : aboveTop };
+  const preferred = { left, top: flip ? belowTop : clampTop(aboveTop) };
 
   const overlap = (pos: { left: number; top: number }, r: Rect) => {
     const w =

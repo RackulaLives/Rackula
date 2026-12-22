@@ -211,6 +211,28 @@ describe("computeVerbBarPosition - flip-below viewport clamping", () => {
   });
 });
 
+describe("computeVerbBarPosition - above-target viewport clamping", () => {
+  it("keeps the bar on-screen when the target is below the fold", () => {
+    const bar: Size = { width: 180, height: 36 };
+    const viewport: Size = { width: 1280, height: 800 };
+    const target = makeRect(1200, 200, 120, 24);
+    const result = computeVerbBarPosition(input({ target, bar, viewport }));
+    expect(result.placement).toBe("above");
+    expect(result.top + bar.height).toBeLessThanOrEqual(viewport.height);
+  });
+});
+
+describe("computeVerbBarPosition - canvas bounds", () => {
+  it("keeps the bar inside the visible canvas when side panels cover the window", () => {
+    const bar: Size = { width: 180, height: 36 };
+    const canvas = { left: 320, right: 960 };
+    const target = makeRect(300, 900, 120, 24);
+    const result = computeVerbBarPosition(input({ target, bar, canvas }));
+    expect(result.left).toBeGreaterThanOrEqual(canvas.left);
+    expect(result.left + bar.width).toBeLessThanOrEqual(canvas.right);
+  });
+});
+
 describe("computeVerbBarPosition - reserved areas (#3608)", () => {
   const viewport: Size = { width: 1280, height: 800 };
   const bar: Size = { width: 180, height: 36 };
