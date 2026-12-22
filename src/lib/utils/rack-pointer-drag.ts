@@ -67,15 +67,21 @@ function isPointerOutsideSvg(
 // The devices a group drag moves (#3735), captured on the gesture's first
 // dragmove so a selection change mid-drag cannot widen or narrow it. Empty for
 // a single-device drag, null between gestures. Module-level because every
-// rack's listener sees the same gesture.
-let gestureGroupIds: string[] | null = null;
+// rack's listener sees the same gesture. Keyed by the dragged device so a
+// capture that outlived its gesture is never reused for another device.
+let gestureGroup: { deviceId: string; ids: string[] } | null = null;
 
 /** Capture the gesture's group on its first event; later events reuse it. */
 function captureGestureGroup(rackId: string, deviceId: string): string[] {
-  gestureGroupIds ??= isInMultiSelection(rackId, deviceId)
-    ? [...getSelectionStore().selectedDeviceIds]
-    : [];
-  return gestureGroupIds;
+  if (gestureGroup?.deviceId !== deviceId) {
+    gestureGroup = {
+      deviceId,
+      ids: isInMultiSelection(rackId, deviceId)
+        ? [...getSelectionStore().selectedDeviceIds]
+        : [],
+    };
+  }
+  return gestureGroup.ids;
 }
 
 /**
@@ -84,7 +90,7 @@ function captureGestureGroup(rackId: string, deviceId: string): string[] {
  */
 function releaseGestureGroup(): void {
   setTimeout(() => {
-    gestureGroupIds = null;
+    gestureGroup = null;
   }, 0);
 }
 
@@ -275,6 +281,9 @@ export function attachPointerDragListeners(
   document.addEventListener("rackula:dragcancel", handleDragCancel);
 
   return () => {
+    // A rack unmounted mid-drag may never see the closing event, so it must
+    // not leave its capture behind for the next gesture.
+    releaseGestureGroup();
     document.removeEventListener(
       "rackula:dragmove",
       handleDragMove as EventListener,
