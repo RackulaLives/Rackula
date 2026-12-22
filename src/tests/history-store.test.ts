@@ -12,6 +12,35 @@ describe("History Store", () => {
     resetHistoryStore();
   });
 
+  describe("group", () => {
+    it("records the commands it runs as one undo step", () => {
+      const store = getHistoryStore();
+      const a = createMockCommand("A");
+      const b = createMockCommand("B");
+      store.group("Both", () => {
+        store.execute(a);
+        store.execute(b);
+      });
+      expect(store.historyLength).toBe(1);
+      store.undo();
+      expect(b.undo).toHaveBeenCalledTimes(1);
+      expect(a.undo).toHaveBeenCalledTimes(1);
+    });
+
+    it("undoes what it ran and records nothing when fn throws", () => {
+      const store = getHistoryStore();
+      const a = createMockCommand("A");
+      expect(() =>
+        store.group("Fails", () => {
+          store.execute(a);
+          throw new Error("refused");
+        }),
+      ).toThrow("refused");
+      expect(a.undo).toHaveBeenCalledTimes(1);
+      expect(store.canUndo).toBe(false);
+    });
+  });
+
   describe("execute", () => {
     it("adds command to undoStack", () => {
       const store = getHistoryStore();

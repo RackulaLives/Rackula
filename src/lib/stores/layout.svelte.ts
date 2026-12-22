@@ -976,6 +976,8 @@ export function createLayoutStore(
     // can hold them), so a step may still be refused. Throwing rolls the
     // group back, keeping the move all or nothing.
     const aborted = new Error("group move refused");
+    const dirtyBefore = isDirty;
+    const changesBefore = changesSinceExport;
     try {
       history.group(`Move ${ordered.length} devices`, () => {
         for (const { id, newPositionU } of ordered) {
@@ -992,8 +994,12 @@ export function createLayoutStore(
         }
       });
     } catch (error) {
-      if (error === aborted) return false;
-      throw error;
+      if (error !== aborted) throw error;
+      // The rolled-back steps marked the layout dirty; nothing changed, so
+      // restore the edit bookkeeping too.
+      isDirty = dirtyBefore;
+      changesSinceExport = changesBefore;
+      return false;
     }
     return true;
   }

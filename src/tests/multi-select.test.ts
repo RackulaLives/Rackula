@@ -18,6 +18,7 @@ import {
   createTestDeviceType,
 } from "./factories";
 import { toHumanUnits } from "$lib/utils/position";
+import { canMoveDevicesBy } from "$lib/utils/device-movement";
 import type { DeviceFace } from "$lib/types";
 
 function resetAll() {
@@ -259,10 +260,23 @@ describe("multi-select: group move", () => {
     );
     layout.clearHistory();
 
+    layout.markClean();
+    const changesBefore = layout.changesSinceExport;
+
+    expect(
+      canMoveDevicesBy(
+        layout.getRackById(rackId)!,
+        layout.device_types,
+        [ids[0]!, "big"],
+        1,
+      ),
+    ).toBe(false);
     expect(layout.moveDevicesBy(rackId, [ids[0]!, "big"], 1)).toBe(false);
     expect(positionOf(rackId, ids[0]!)).toBe(4);
     expect(positionOf(rackId, "big")).toBe(2);
     expect(layout.canUndo).toBe(false);
+    expect(layout.isDirty).toBe(false);
+    expect(layout.changesSinceExport).toBe(changesBefore);
   });
 
   it("undo after switching racks still restores the moved rack", () => {
