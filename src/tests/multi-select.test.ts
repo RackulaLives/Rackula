@@ -162,6 +162,15 @@ describe("multi-select: toggleDeviceSelection", () => {
     expect(sel.selectedDeviceIds).toEqual([ids[1]]);
   });
 
+  it("a selected device flipped to the rear does not join a front click", () => {
+    const { layout, rackId, ids } = setupRack([{ u: 1 }, { u: 3 }]);
+    const sel = getSelectionStore();
+    sel.selectDevice(rackId, ids[0]!, "front");
+    layout.updateDeviceFace(rackId, 0, "rear");
+    toggleDeviceSelection(rackId, ids[1]!, "front");
+    expect(sel.selectedDeviceIds).toEqual([ids[1]]);
+  });
+
   it("a full-depth device selected without a face joins a front click", () => {
     const { rackId, ids } = setupRack([
       { u: 1, fullDepth: true },
@@ -229,6 +238,16 @@ describe("multi-select: group move", () => {
     expect(positionOf(rackId, ids[1]!)).toBe(7);
   });
 
+  it("undo after switching racks still restores the moved rack", () => {
+    const { layout, rackId, ids } = setupRack([{ u: 2 }, { u: 5 }]);
+    const other = layout.addRack("Rack B", 20)!;
+    layout.moveDevicesBy(rackId, ids, 2);
+    layout.setActiveRack(other.id);
+    layout.undo();
+    expect(positionOf(rackId, ids[0]!)).toBe(2);
+    expect(positionOf(rackId, ids[1]!)).toBe(5);
+  });
+
   it("arrow keys move the whole selection by 1U", () => {
     const { rackId, ids } = setupRack([{ u: 2 }, { u: 5 }]);
     const sel = getSelectionStore();
@@ -273,6 +292,27 @@ describe("multi-select: group delete", () => {
       layout.removeDevicesFromRack(rackId, [ids[0]!, ids[0]!, "gone", ids[2]!]),
     ).toBe(2);
     expect(layout.undoDescription).toBe("Undo: Remove 2 devices");
+  });
+
+  it("counts a selected carrier's children as removed", () => {
+    const { layout, rackId, ids } = setupRack([{ u: 1 }]);
+    layout.addDeviceTypeRaw(
+      createTestContainerType({ slug: "blade-chassis", u_height: 4 }),
+    );
+    layout.addDeviceTypeRaw(
+      createTestDeviceType({
+        slug: "blade-server",
+        u_height: 1,
+        slot_width: 1,
+      }),
+    );
+    layout.placeDevice(rackId, "blade-chassis", 5, "front");
+    const devices = layout.getRackById(rackId)!.devices;
+    const carrier = devices[devices.length - 1]!;
+    layout.placeInContainer(rackId, "blade-server", carrier.id, "slot-left", 0);
+
+    expect(layout.removeDevicesFromRack(rackId, [ids[0]!, carrier.id])).toBe(3);
+    expect(layout.getRackById(rackId)!.devices.length).toBe(0);
   });
 
   it("removing nothing records no undo step", () => {

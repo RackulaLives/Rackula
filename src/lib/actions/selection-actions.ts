@@ -162,16 +162,16 @@ export function toggleDeviceSelection(
     selectionStore.selectedRackId === rackId &&
     !isContainerChild(device) &&
     selected.every((d) => !isContainerChild(d)) &&
-    // A selection made without a known view (keyboard, palette) can only
-    // grow in views where every selected device is visible.
-    (selectionStore.selectedDeviceFace !== null ||
-      selected.every((d) => {
-        const f = effectiveFace(
-          d,
-          findDeviceType(d.device_type, layoutStore.device_types),
-        );
-        return f === "both" || f === face;
-      }));
+    // Every selected device must be visible in the clicked view. Checked
+    // against live faces, since a flip can move a selected device to the
+    // other face after it was selected.
+    selected.every((d) => {
+      const f = effectiveFace(
+        d,
+        findDeviceType(d.device_type, layoutStore.device_types),
+      );
+      return f === "both" || f === face;
+    });
 
   if (canJoin) {
     selectionStore.toggleDevice(rackId, deviceId, face);

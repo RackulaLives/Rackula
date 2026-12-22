@@ -64,6 +64,30 @@ function isPointerOutsideSvg(
  * Create and attach pointer drag event listeners.
  * Returns a cleanup function that removes the listeners.
  */
+// The devices a group drag moves (#3735), captured on the gesture's first
+// dragmove so a selection change mid-drag cannot widen or narrow it. Empty for
+// a single-device drag, null between gestures. Module-level because every
+// rack's listener sees the same gesture.
+let gestureGroupIds: string[] | null = null;
+
+/** Capture the gesture's group on its first event; later events reuse it. */
+function captureGestureGroup(rackId: string, deviceId: string): string[] {
+  gestureGroupIds ??= isInMultiSelection(rackId, deviceId)
+    ? [...getSelectionStore().selectedDeviceIds]
+    : [];
+  return gestureGroupIds;
+}
+
+/**
+ * End the gesture after every rack's listener has seen the closing event, so
+ * the drop rack still reads the captured group.
+ */
+function releaseGestureGroup(): void {
+  setTimeout(() => {
+    gestureGroupIds = null;
+  }, 0);
+}
+
 export function attachPointerDragListeners(
   ctx: PointerDragContext,
 ): () => void {
@@ -77,20 +101,27 @@ export function attachPointerDragListeners(
     svgElement: SVGSVGElement,
     clientX: number,
     clientY: number,
-  ): { targetU: number; delta: number } | null {
+  ): { ids: string[]; targetU: number; delta: number } | null {
     const sourceRack = ctx.layoutStore.getRackById(detail.rackId);
     const dragged = sourceRack?.devices[detail.deviceIndex];
-    if (!dragged || !isInMultiSelection(detail.rackId, dragged.id)) {
-      return null;
-    }
+    if (!dragged) return null;
+    const ids = captureGestureGroup(detail.rackId, dragged.id);
+    if (ids.length === 0) return null;
     const targetU = resolvePointerU(
       { svgElement, clientX, clientY },
       ctx.getRackDims(),
     );
-    return { targetU, delta: targetU - toHumanUnits(dragged.position) };
+    return { ids, targetU, delta: targetU - toHumanUnits(dragged.position) };
   }
 
   function handleDragMove(event: CustomEvent) {
+    // Every rack captures the group on the gesture's first event, whether or
+    // not the pointer is over it yet.
+    const dragged = ctx.layoutStore.getRackById(event.detail.rackId)?.devices[
+      event.detail.deviceIndex
+    ];
+    if (dragged) captureGestureGroup(event.detail.rackId, dragged.id);
+
     const svgElement = ctx.getSvgElement();
     if (!svgElement) return;
     const { clientX, clientY, device } = event.detail;
@@ -115,7 +146,7 @@ export function attachPointerDragListeners(
           canMoveDevicesBy(
             rack,
             ctx.getDeviceLibrary(),
-            getSelectionStore().selectedDeviceIds,
+            group.ids,
             group.delta,
           ));
       ctx.setContainerHoverInfo(null);
@@ -144,6 +175,7 @@ export function attachPointerDragListeners(
   }
 
   function handleDragEnd(event: CustomEvent) {
+    releaseGestureGroup();
     const svgElement = ctx.getSvgElement();
     if (!svgElement) return;
     const {
@@ -174,11 +206,7 @@ export function attachPointerDragListeners(
       const moved =
         sourceRackId === rack.id &&
         (group.delta === 0 ||
-          ctx.layoutStore.moveDevicesBy(
-            rack.id,
-            getSelectionStore().selectedDeviceIds,
-            group.delta,
-          ));
+          ctx.layoutStore.moveDevicesBy(rack.id, group.ids, group.delta));
       if (!moved) {
         hapticError();
         ctx.toastStore.showToast(
@@ -233,6 +261,7 @@ export function attachPointerDragListeners(
   // click reaches handleClick and would select the rack or place a pending
   // device. onDragFinished only arms suppression, it does not dispatch a drop.
   function handleDragCancel() {
+    releaseGestureGroup();
     ctx.setDropPreview(null);
     ctx.setContainerHoverInfo(null);
     ctx.onDragFinished();

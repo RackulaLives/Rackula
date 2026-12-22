@@ -986,8 +986,8 @@ export function createLayoutStore(
 
   /**
    * Remove several devices from one rack as one undo step (group delete,
-   * #3735).
-   * @returns How many devices were removed
+   * #3735). A selected carrier takes its children with it.
+   * @returns How many placements were removed, carrier children included
    */
   function removeDevicesFromRack(
     rackId: string,
@@ -1000,17 +1000,22 @@ export function createLayoutStore(
       (id, i) =>
         deviceIds.indexOf(id) === i && rackDevices.some((d) => d.id === id),
     );
-    let removed = 0;
-    history.group(`Remove ${ids.length} devices`, () => {
+    const total =
+      ids.length +
+      rackDevices.filter(
+        (d) => d.container_id !== undefined && ids.includes(d.container_id),
+      ).length;
+    const before = rackDevices.length;
+    history.group(`Remove ${total} devices`, () => {
       for (const id of ids) {
         const index = getRackById(rackId)?.devices.findIndex(
           (d) => d.id === id,
         );
         if (index === undefined || index < 0) continue;
-        if (removeDeviceRecorded(rackId, index) !== undefined) removed++;
+        removeDeviceRecorded(rackId, index);
       }
     });
-    return removed;
+    return before - (getRackById(rackId)?.devices.length ?? before);
   }
 
   /**

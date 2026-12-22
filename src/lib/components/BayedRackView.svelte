@@ -63,6 +63,7 @@
         slug: string;
         position: number;
         face: "front" | "rear";
+        additive?: boolean;
       }>,
     ) => void;
     ondevicedrop?: (
@@ -356,6 +357,7 @@
       slug: string;
       position: number;
       face: "front" | "rear";
+      additive?: boolean;
     }>,
   ) {
     ondeviceselect?.(
@@ -366,6 +368,7 @@
           slug: event.detail.slug,
           position: event.detail.position,
           face: event.detail.face,
+          additive: event.detail.additive,
         },
       }),
     );
