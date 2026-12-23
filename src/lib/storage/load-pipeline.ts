@@ -28,7 +28,7 @@ import { yieldToMain } from "$lib/utils/yield";
  */
 let latestLoadTicket = 0;
 
-function beginLoad(): () => boolean {
+export function beginLoad(): () => boolean {
   const ticket = ++latestLoadTicket;
   return () => ticket === latestLoadTicket;
 }
@@ -346,6 +346,11 @@ export interface LoadFromFileOptions {
    * that implies nothing happened to it.
    */
   successMessage?: string;
+  /**
+   * Whether this load may still replace the layout. For callers that fetch the
+   * file first and took their ticket with {@link beginLoad} before that.
+   */
+  isLatest?: () => boolean;
 }
 
 /**
@@ -362,7 +367,7 @@ export async function loadFromFile(
   try {
     const selectedFile = file ?? (await openFilePicker());
     if (!selectedFile) return false;
-    isLatest = beginLoad();
+    isLatest = options.isLatest ?? beginLoad();
 
     const { layout, images, failedImages } =
       await extractFolderArchive(selectedFile);

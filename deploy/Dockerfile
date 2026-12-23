@@ -57,6 +57,7 @@ LABEL org.opencontainers.image.title="Rackula"
 # RACKULA_AUTH_MODE: Auth mode toggle for app/API anonymous access gate (none|oidc|local)
 # RACKULA_STORAGE_MODE: Frontend storage mode written to config.js at startup (browser|server; default: browser)
 # RACKULA_ENV: Deployment environment written to config.js at startup (dev shows the dev build toast; unset means production, so no default)
+# RACKULA_GIT_HOSTS: Extra origins git sync may connect to, space- or comma-separated (default: none)
 # RACKULA_LISTEN_PORT: Port nginx listens on inside the container (default: 8080)
 # RACKULA_ENABLE_IPV6: IPv6 listen auto-detection (auto|true|false; default: auto)
 # NGINX_RESOLVER: DNS resolver for nginx upstream resolution (default: 127.0.0.11 for Docker; override for Kubernetes)
@@ -68,7 +69,7 @@ ENV RACKULA_STORAGE_MODE=browser
 ENV RACKULA_LISTEN_PORT=8080
 ENV RACKULA_ENABLE_IPV6=auto
 ENV NGINX_RESOLVER=127.0.0.11
-ENV NGINX_ENVSUBST_FILTER=^(API_HOST|API_PORT|API_WRITE_TOKEN|RACKULA_AUTH_MODE|AUTH_MODE|RACKULA_LISTEN_PORT|RACKULA_IPV6_LISTEN|NGINX_RESOLVER|RACKULA_TRUST_PROXY)$
+ENV NGINX_ENVSUBST_FILTER=^(API_HOST|API_PORT|API_WRITE_TOKEN|RACKULA_AUTH_MODE|AUTH_MODE|RACKULA_LISTEN_PORT|RACKULA_IPV6_LISTEN|NGINX_RESOLVER|RACKULA_TRUST_PROXY|RACKULA_GIT_HOSTS)$
 
 # Copy nginx config template (auto-processed by nginx's /docker-entrypoint.d/20-envsubst-on-templates.sh)
 COPY ./deploy/nginx.conf.template /etc/nginx/templates/default.conf.template

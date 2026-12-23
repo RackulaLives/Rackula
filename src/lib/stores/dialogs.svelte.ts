@@ -25,6 +25,9 @@ export type DialogId =
   | "cleanupPrompt"
   | "yamlEditor"
   | "load"
+  | "gitSettings"
+  | "gitConflict"
+  | "gitReplace"
   | "commandPalette";
 
 export type SheetId =

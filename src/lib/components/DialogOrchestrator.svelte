@@ -115,6 +115,11 @@
   let helpPanelOpen = $derived(dialogStore.isOpen("help"));
   let settingsDialogOpen = $derived(dialogStore.isOpen("settings"));
   let importFromNetBoxOpen = $derived(dialogStore.isOpen("importNetBox"));
+  let gitDialogOpen = $derived(
+    dialogStore.isOpen("gitSettings") ||
+      dialogStore.isOpen("gitConflict") ||
+      dialogStore.isOpen("gitReplace"),
+  );
   let showReplaceDialog = $derived(dialogStore.isOpen("confirmReplace"));
   let cleanupDialogOpen = $derived(dialogStore.isOpen("cleanupDialog"));
   let cleanupPromptOpen = $derived(dialogStore.isOpen("cleanupPrompt"));
@@ -161,6 +166,12 @@
         )
       : "",
   );
+
+  // Git sync is opt-in, so its dialogs load on first use and stay mounted (#627).
+  let gitDialogsNeeded = $state(false);
+  $effect(() => {
+    if (gitDialogOpen) gitDialogsNeeded = true;
+  });
 
   // Device library import file input ref
   let deviceImportInputRef = $state<HTMLInputElement | null>(null);
@@ -947,6 +958,12 @@
 <CleanupDialog open={cleanupDialogOpen} onclose={handleCleanupDialogClose} />
 
 <LoadDialog />
+
+{#if gitDialogsNeeded}
+  {#await import("$lib/components/GitSyncDialogs.svelte") then { default: GitSyncDialogs }}
+    <GitSyncDialogs />
+  {/await}
+{/if}
 
 <CommandPalette />
 

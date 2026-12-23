@@ -159,6 +159,9 @@ export function createLayoutStore(
   let layout = $state<Layout>(createLayout());
   let isDirty = $state(false);
   let changesSinceExport = $state(0);
+  // Advances on every edit, undo, redo and load, so async work can tell
+  // whether the layout is still the one it started with.
+  let revision = 0;
   let hasEverExported = $state(false);
   let lastExportedAt = $state<string | null>(null);
   let hasStarted = $state(loadHasStarted());
@@ -203,6 +206,7 @@ export function createLayoutStore(
       saveHasStarted(true);
     },
     resetBackupTracking: () => {
+      revision += 1;
       isDirty = false;
       changesSinceExport = 0;
       hasEverExported = false;
@@ -269,6 +273,9 @@ export function createLayoutStore(
     },
     get changesSinceExport() {
       return changesSinceExport;
+    },
+    get revision() {
+      return revision;
     },
     get hasEverExported() {
       return hasEverExported;
@@ -1039,17 +1046,20 @@ export function createLayoutStore(
 
   function markDirty(): void {
     isDirty = true;
+    revision += 1;
     changesSinceExport += 1;
   }
 
   /**
-   * Mark the layout as having unsaved changes without incrementing the
-   * changes-since-export counter. The counter tracks edit operations made
-   * since the last export; undo/redo revert or re-apply edits that were
-   * already counted, so they do not add to it.
+   * Mark the layout as having unsaved changes after an undo or redo. These
+   * revert or re-apply edits that were already counted, so they do not add to
+   * the changes-since-export counter. Right after an export nothing is counted,
+   * but the layout no longer matches the exported file, so that counts as one.
    */
   function markDirtyWithoutCounting(): void {
     isDirty = true;
+    revision += 1;
+    changesSinceExport = Math.max(changesSinceExport, 1);
   }
 
   function markClean(): void {
