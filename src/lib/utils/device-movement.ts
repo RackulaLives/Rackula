@@ -7,7 +7,10 @@
 import type { Rack, DeviceType, PlacedDevice } from "$lib/types";
 import {
   canPlaceDevice,
+  doFacesCollide,
+  doRangesOverlap,
   findAdjacentSlotForChild,
+  getDeviceURange,
   isContainerChild,
   type CellDirection,
 } from "./collision";
@@ -292,22 +295,28 @@ export function canMoveDevicesBy(
   // Members that already overlap each other (possible in imported data) would
   // block each other as they move one at a time, so such a set never moves.
   // This keeps the drag preview in step with what the move will do.
-  const membersOverlap = members.some((device, i) => {
+  // Compared directly rather than through canPlaceDevice, which would also
+  // reject a member that currently sits outside the rack.
+  const footprint = (device: PlacedDevice) => {
     const deviceType = deviceTypes.find((d) => d.slug === device.device_type);
-    if (!deviceType) return false;
-    const othersInSet: Rack = {
-      ...rack,
-      devices: members.filter((_, j) => j !== i),
-    };
-    return !canPlaceDevice(
-      othersInSet,
-      deviceTypes,
-      deviceType.u_height,
-      device.position,
-      undefined,
-      effectiveFace(device, deviceType),
-    );
-  });
+    return deviceType
+      ? {
+          range: getDeviceURange(device.position, deviceType.u_height),
+          face: effectiveFace(device, deviceType),
+        }
+      : null;
+  };
+  const footprints = members.map(footprint);
+  const membersOverlap = footprints.some((a, i) =>
+    footprints.some(
+      (b, j) =>
+        j > i &&
+        a !== null &&
+        b !== null &&
+        doRangesOverlap(a.range, b.range) &&
+        doFacesCollide(a.face, b.face),
+    ),
+  );
   if (membersOverlap) return false;
 
   return members.every((device) => {

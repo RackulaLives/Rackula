@@ -279,6 +279,50 @@ describe("multi-select: group move", () => {
     expect(layout.changesSinceExport).toBe(changesBefore);
   });
 
+  it("moves a group member that sits above the rack back inside", () => {
+    const { layout, rackId, ids } = setupRack([{ u: 5 }]);
+    // Imported data can hold a device past the rack top (20U rack, U21).
+    layout.setActiveRack(rackId);
+    layout.placeDeviceRaw(
+      createTestDevice({ id: "high", device_type: "half-1u", position: 21 }),
+    );
+    expect(layout.moveDevicesBy(rackId, [ids[0]!, "high"], -1)).toBe(true);
+    expect(positionOf(rackId, "high")).toBe(20);
+    expect(positionOf(rackId, ids[0]!)).toBe(4);
+  });
+
+  it("rolls back and keeps the edit state when a later step is refused", () => {
+    const { layout, rackId, ids } = setupRack([{ u: 8 }]);
+    // A half-width device needs a carrier, so the store refuses to move it on
+    // bare rails even though it fits: preflight passes, the second step fails.
+    layout.addDeviceTypeRaw(
+      createTestDeviceType({
+        slug: "half-width-1u",
+        u_height: 1,
+        slot_width: 1,
+        is_full_depth: false,
+      }),
+    );
+    layout.setActiveRack(rackId);
+    layout.placeDeviceRaw(
+      createTestDevice({
+        id: "narrow",
+        device_type: "half-width-1u",
+        position: 2,
+      }),
+    );
+    layout.clearHistory();
+    layout.markClean();
+    const changesBefore = layout.changesSinceExport;
+
+    expect(layout.moveDevicesBy(rackId, [ids[0]!, "narrow"], 1)).toBe(false);
+    expect(positionOf(rackId, ids[0]!)).toBe(8);
+    expect(positionOf(rackId, "narrow")).toBe(2);
+    expect(layout.canUndo).toBe(false);
+    expect(layout.isDirty).toBe(false);
+    expect(layout.changesSinceExport).toBe(changesBefore);
+  });
+
   it("undo after switching racks still restores the moved rack", () => {
     const { layout, rackId, ids } = setupRack([{ u: 2 }, { u: 5 }]);
     const other = layout.addRack("Rack B", 20)!;
