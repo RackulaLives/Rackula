@@ -28,6 +28,7 @@ import {
   isPlacementKey,
 } from "$lib/utils/placement-key";
 import { persistenceDebug } from "$lib/utils/debug";
+import type { ImageData } from "$lib/types/images";
 
 const log = persistenceDebug.api;
 
@@ -47,6 +48,25 @@ function writeHeaders(
   extra: Record<string, string> = {},
 ): Record<string, string> {
   return revision ? { ...extra, [REVISION_HEADER]: revision } : extra;
+}
+
+/**
+ * Image-store entries whose exact bytes are known to be on the server: loaded
+ * from disk, or written by a save. Keyed by entry identity, since a replaced
+ * face gets a new entry. The save only stops embedding a face in the YAML once
+ * its current entry is here, so a replacement is never stripped before its new
+ * bytes are written (#3730).
+ */
+const imagesOnDisk = new WeakSet<ImageData>();
+
+/** Record that an image-store entry's bytes are stored on the server. */
+export function markImageOnDisk(image: ImageData): void {
+  imagesOnDisk.add(image);
+}
+
+/** True when an image-store entry's bytes are known to be on the server. */
+export function isImageOnDisk(image: ImageData): boolean {
+  return imagesOnDisk.has(image);
 }
 
 /** A persisted asset is stored per physical face; "both" is not an on-disk face. */

@@ -17,6 +17,8 @@ import {
   deviceTypeKeyForWire,
   type AssetFace,
   type AssetListItem,
+  isImageOnDisk,
+  markImageOnDisk,
 } from "./assets-api";
 import { isPlacementKey, placementKey } from "$lib/utils/placement-key";
 import type { Layout } from "$lib/types";
@@ -556,17 +558,18 @@ function diskDeviceIdFor(
  * never deleted to make room for its replacement and survives a failed upload
  * (#3730). Every write carries the revision this save's YAML PUT returned, so
  * if a newer save lands first the server refuses it (409) and the save rejects
- * rather than replacing or deleting the newer save's faces. With no known
- * revision the writes go unguarded. Any failure throws so the caller's save
+ * rather than replacing or deleting the newer save's faces. A face written
+ * successfully is recorded as on disk, so the next save can stop embedding it.
+ * Any failure throws so the caller's save
  * never reaches a clean state and the layout stays dirty for the next autosave
  * retry (#1426).
  */
 async function reconcileAfterYaml(
   layoutId: string,
-  diskFaces: DiskFace[],
+  diskFaces: PendingDiskFace[],
   onDisk: AssetListItem[],
   referencedFaces: Set<string>,
-  revision: string | null,
+  revision: string,
 ): Promise<void> {
   const desired = new Set(diskFaces.map((f) => `${f.deviceId}/${f.face}`));
   for (const entry of onDisk) {
@@ -584,6 +587,7 @@ async function reconcileAfterYaml(
       f.contentType,
       revision,
     );
+    markImageOnDisk(f.image);
   }
 }
 
@@ -700,15 +704,19 @@ export async function saveLayoutToServer(
 
   // Embed user images so server-mode saves do not silently drop them (#617).
   // In server mode the retained (sniff-failed) faces are embedded, plus any
-  // disk face the asset listing does not show yet; the rest are on disk. In
+  // disk face not confirmed on disk yet; the rest are on disk. In
   // browser mode every user image is embedded.
   let onDisk: AssetListItem[] = [];
   let yamlContent: string;
   if (isServerMode) {
     onDisk = await listAssets(uuid);
+    // A face is confirmed only when its path is on disk AND these exact bytes
+    // are known to be there (loaded from disk, or written by an earlier save).
+    // A face replaced this session is not, so it stays embedded until its new
+    // bytes are written (#3730).
     const stored = new Set(onDisk.map((e) => `${e.deviceSlug}/${e.face}`));
     const unconfirmed = diskFaces.filter(
-      (f) => !stored.has(`${f.deviceId}/${f.face}`),
+      (f) => !stored.has(`${f.deviceId}/${f.face}`) || !isImageOnDisk(f.image),
     );
     yamlContent = await serializeServerYaml(
       layout,
@@ -771,8 +779,7 @@ export async function saveLayoutToServer(
   }
 
   // The YAML is committed, so reconcile assets even if the response body is
-  // unreadable: take the revision from the body, else the header, else write
-  // unguarded rather than leave the faces unwritten.
+  // unreadable, taking the revision from the header.
   let result: SaveLayoutResult | null = null;
   try {
     const raw: unknown = await response.json();
@@ -790,13 +797,20 @@ export async function saveLayoutToServer(
   // save wrote. This runs before the function returns its success, so any
   // failed write throws and the caller never reaches a clean save state: the
   // layout stays dirty and the next autosave retries.
-  if (isServerMode) {
+  //
+  // With no revision at all, asset writes are skipped rather than made
+  // unguarded, which could clobber a newer save's faces. The save fails and
+  // stays dirty; faces not yet on disk are still embedded in the committed
+  // YAML, and the next save writes them under a fresh revision.
+  const revision =
+    result?.updatedAt ?? response.headers.get("X-Rackula-Updated-At");
+  if (isServerMode && revision) {
     await reconcileAfterYaml(
       uuid,
       diskFaces,
       onDisk,
       referencedDiskFaces(layout, removedTypeFaces),
-      result?.updatedAt ?? response.headers.get("X-Rackula-Updated-At"),
+      revision,
     );
   }
 

@@ -7,6 +7,7 @@ import {
   uploadSnapshot,
 } from "$lib/storage/api";
 import { setApiAvailable } from "$lib/storage/availability.svelte";
+import { isImageOnDisk } from "$lib/storage/assets-api";
 import { serializeLayoutToYaml } from "$lib/utils/yaml";
 import { createMultiLayoutArchive } from "$lib/utils/archive";
 import { placementKey } from "$lib/utils/placement-key";
@@ -412,6 +413,18 @@ describe("loadSavedLayout server-mode image eager-fetch", () => {
     expect(entry?.front?.blob).toBeInstanceOf(Blob);
     expect(failedKeys).toEqual([]);
     expect(failedImagesCount).toBe(0);
+  });
+
+  // #3730: a face loaded from disk is known to be stored, so the next save can
+  // leave it out of the YAML.
+  it("records each eager-fetched face as stored on disk", async () => {
+    const yaml = await serverLayoutYaml();
+    vi.stubGlobal("fetch", routedFetch(yaml));
+
+    const { images } = await loadSavedLayout(UUID);
+
+    const front = images.get(placementKey(UUID, DEVICE_ID))?.front;
+    expect(front && isImageOnDisk(front)).toBe(true);
   });
 
   it("gives each eager-fetched face a dataUrl so the server YAML encoder round-trips it", async () => {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveLayoutToServer } from "$lib/storage/api";
+import { markImageOnDisk } from "$lib/storage/assets-api";
 import { setApiAvailable } from "$lib/storage/availability.svelte";
 import {
   markPreCarrierMigrationPending,
@@ -64,6 +65,13 @@ function embeddedOnlyFace(): DeviceImageData {
       filename: "front.png",
     },
   };
+}
+
+/** Mark a face's bytes as already stored on disk (loaded or written earlier). */
+function confirmed(images: DeviceImageData): DeviceImageData {
+  if (images.front) markImageOnDisk(images.front);
+  if (images.rear) markImageOnDisk(images.rear);
+  return images;
 }
 
 /** Build a user-image store map keyed by namespaced placement keys. */
@@ -408,7 +416,7 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
 
     await saveLayoutToServer(
       createTestLayout({ metadata: { id: SERVER_UUID } }),
-      imageMap([[PLACEMENT_KEY, userFace()]]),
+      imageMap([[PLACEMENT_KEY, confirmed(userFace())]]),
       null,
     );
 
@@ -543,11 +551,14 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    await saveLayoutToServer(
-      createTestLayout({ metadata: { id: SERVER_UUID } }),
-      imageMap([[PLACEMENT_KEY, embeddedOnlyFace()]]),
-      null,
-    );
+    // The first save keeps the embed (its bytes are not known to be on disk
+    // yet) and writes the face; the next save drops the embed.
+    const images = imageMap([[PLACEMENT_KEY, embeddedOnlyFace()]]);
+    const layout = createTestLayout({ metadata: { id: SERVER_UUID } });
+    await saveLayoutToServer(layout, images, null);
+    expect(yamlBodyOf(calls)).toContain("data:image/png;base64");
+    calls.length = 0;
+    await saveLayoutToServer(layout, images, null);
 
     const assetPut = calls.find(
       (c) =>
@@ -574,7 +585,7 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
         metadata: { id: SERVER_UUID },
         device_types: [createTestDeviceType("server-1u")],
       }),
-      imageMap([["server-1u", userFace()]]),
+      imageMap([["server-1u", confirmed(userFace())]]),
       null,
     );
 
@@ -602,8 +613,8 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
         device_types: [createTestDeviceType("server-1u")],
       }),
       imageMap([
-        [PLACEMENT_KEY, userFace()],
-        ["server-1u", jpegFace()],
+        [PLACEMENT_KEY, confirmed(userFace())],
+        ["server-1u", confirmed(jpegFace())],
       ]),
       null,
     );
@@ -668,7 +679,7 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
         metadata: { id: SERVER_UUID },
         device_types: [createTestDeviceType("placement-router")],
       }),
-      imageMap([["placement-router", userFace()]]),
+      imageMap([["placement-router", confirmed(userFace())]]),
       null,
     );
 
@@ -869,16 +880,65 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
       expect(calls.find(isFrontPut)?.revision).toBe(SAVED_REVISION);
     });
 
-    it("writes faces unguarded when no revision is available", async () => {
+    it("makes no asset writes when no revision is available", async () => {
       const { done, calls } = save({
         listing: ON_DISK,
         unreadableYamlResponse: {},
       });
 
       await expect(done).rejects.toThrow(/invalid response/i);
-      const frontPut = calls.find(isFrontPut);
-      expect(frontPut).toBeDefined();
-      expect(frontPut?.revision).toBeNull();
+      const assetWrites = calls.filter(
+        (c) => c.method !== "GET" && c.url.includes("/assets/"),
+      );
+      expect(assetWrites).toEqual([]);
+      // The face is not confirmed on disk, so the committed YAML keeps it.
+      expect(String(calls.find(isYamlPut)?.body)).toContain(PNG_DATA_URL);
+    });
+
+    // Regression: save A commits its YAML but cannot read its revision; save B
+    // then commits a newer YAML and its faces. A must not write afterwards,
+    // since an unguarded write would replace B's faces.
+    it("cannot overwrite a newer save's faces when its own revision is unknown", async () => {
+      const NEWER = "2026-06-21T00:00:00.000Z";
+      const { done, calls } = save({
+        listing: ON_DISK,
+        unreadableYamlResponse: {},
+        // Only the newer revision, or an unguarded write, would get through.
+        assetStatus: (_method, _url, revision) =>
+          revision === NEWER || revision === null ? 200 : 409,
+      });
+
+      await expect(done).rejects.toThrow();
+      expect(calls.some(isFrontPut)).toBe(false);
+    });
+
+    it("keeps a replaced face embedded until its new bytes are written", async () => {
+      const replacement = imageMap([[PLACEMENT_KEY, jpegFace()]]);
+      const { fetchMock, calls } = makeRoutedFetch({
+        listing: ON_DISK,
+        assetStatus: (method) => (method === "PUT" ? 500 : undefined),
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const layout = createTestLayout({ metadata: { id: SERVER_UUID } });
+
+      // The old face's path is on disk, but these bytes are not.
+      await expect(
+        saveLayoutToServer(layout, replacement, BASE_REVISION),
+      ).rejects.toThrow();
+      expect(String(calls.find(isYamlPut)?.body)).toContain(JPEG_DATA_URL);
+    });
+
+    it("stops embedding a face once a save has written its bytes", async () => {
+      const images = imageMap([[PLACEMENT_KEY, jpegFace()]]);
+      const { fetchMock, calls } = makeRoutedFetch({ listing: ON_DISK });
+      vi.stubGlobal("fetch", fetchMock);
+      const layout = createTestLayout({ metadata: { id: SERVER_UUID } });
+
+      await saveLayoutToServer(layout, images, BASE_REVISION);
+      calls.length = 0;
+      await saveLayoutToServer(layout, images, SAVED_REVISION);
+
+      expect(String(calls.find(isYamlPut)?.body)).not.toContain(JPEG_DATA_URL);
     });
 
     it("leaves pending faces out of the YAML when embedding them would exceed the size cap", async () => {

@@ -28,6 +28,7 @@ import {
   type AssetFace,
   deviceKeyForWire,
   isPlacedDeviceAssetSlug,
+  markImageOnDisk,
 } from "./assets-api";
 import { placementKey } from "$lib/utils/placement-key";
 import { getImageExtension } from "$lib/utils/archive";
@@ -78,11 +79,13 @@ async function imageDataFromBlob(
   key: string,
   face: AssetFace,
 ): Promise<ImageData> {
-  return {
+  const image: ImageData = {
     blob,
     dataUrl: await blobToDataUrl(blob),
     filename: `${key}-${face}.${getImageExtension(blob.type)}`,
   };
+  markImageOnDisk(image);
+  return image;
 }
 
 /**
