@@ -103,6 +103,8 @@ function makeRoutedFetch(opts?: {
     size: number;
   }>;
   failAssetPut?: boolean;
+  /** Fail the asset listing this many times (default: never). */
+  failListings?: number;
   /**
    * Make the YAML PUT's 2xx body unreadable. `revisionHeader` sets the
    * X-Rackula-Updated-At response header on that reply.
@@ -120,6 +122,7 @@ function makeRoutedFetch(opts?: {
   ) => number | undefined;
 }) {
   let yamlSaved = false;
+  let listingsFailed = 0;
   const calls: FetchCall[] = [];
   const fetchMock = vi.fn(
     async (url: string | URL, init?: RequestInit): Promise<Response> => {
@@ -131,6 +134,12 @@ function makeRoutedFetch(opts?: {
 
       // GET /assets/:layoutId  (listing — no further path segments)
       if (method === "GET" && /\/assets\/[^/]+$/.test(u)) {
+        if ((opts?.failListings ?? 0) > listingsFailed) {
+          listingsFailed++;
+          return new Response(JSON.stringify({ error: "down" }), {
+            status: 500,
+          });
+        }
         return new Response(JSON.stringify({ assets: opts?.listing ?? [] }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
@@ -1011,6 +1020,37 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
       expect(calls.indexOf(frontPuts[0]!)).toBeLessThan(yamlIndex);
       expect(frontPuts.at(-1)?.revision).toBe(SAVED_REVISION);
       expect(calls.indexOf(frontPuts.at(-1)!)).toBeGreaterThan(yamlIndex);
+    });
+
+    it("still saves the layout when the asset listing fails, keeping faces embedded", async () => {
+      const ORPHAN = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+      const { done, calls } = save(
+        {
+          listing: [{ deviceSlug: ORPHAN, face: "front", ext: "png", size: 9 }],
+          failListings: 2,
+        },
+        imageMap([[PLACEMENT_KEY, confirmed(userFace())]]),
+      );
+
+      await expect(done).rejects.toThrow();
+      // The YAML still commits, embedding the face no listing confirmed.
+      expect(String(calls.find(isYamlPut)?.body)).toContain(PNG_DATA_URL);
+      // The face is written; nothing is deleted without a listing.
+      expect(calls.find(isFrontPut)?.revision).toBe(SAVED_REVISION);
+      expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    });
+
+    it("retries a failed listing after the YAML for the orphan deletes", async () => {
+      const ORPHAN = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+      const { done, calls } = save({
+        listing: [{ deviceSlug: ORPHAN, face: "front", ext: "png", size: 9 }],
+        failListings: 1,
+      });
+      await done;
+
+      expect(
+        calls.some((c) => c.method === "DELETE" && c.url.includes(ORPHAN)),
+      ).toBe(true);
     });
 
     it("does not upload a face early when it fits in the YAML", async () => {

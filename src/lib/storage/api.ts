@@ -391,10 +391,13 @@ export async function loadSavedLayout(uuid: string): Promise<{
 
   // Server mode only: eager-fetch each placed device's custom faces from disk
   // as blobs, so render and export reuse the existing blob path. A migrated
-  // layout carries face references but no embedded images; a not-yet-migrated
-  // one keeps its decoded embedded bytes (merged under the same keys), so it
-  // displays and then migrates on the next save (#2531). Browser/file/snapshot
-  // loads never reach here and stay on the embedded-image decode unchanged.
+  // layout carries face references but no embedded images and loads entirely
+  // from disk. A face the YAML still embeds keeps its embedded bytes and is not
+  // fetched: under the #3730 save path an embed alongside a disk copy means the
+  // face is pending (a replacement not yet confirmed on disk), and a legacy
+  // embed's disk copy was written from those same bytes. The next save writes
+  // the face to disk and then stops embedding it (#2531, #3730).
+  // Browser/file/snapshot loads never reach here and keep the embedded decode.
   if (getStorageMode() === "server") {
     const layoutId = layout.metadata?.id ?? uuid;
     const {
@@ -403,13 +406,21 @@ export async function loadSavedLayout(uuid: string): Promise<{
       failedKeys,
       missingImagesCount,
       listingFailed,
-    } = await eagerFetchServerImages(layout, layoutId, parsed.images);
+    } = await eagerFetchServerImages(layout, layoutId, parsed.images, {
+      preferBase: true,
+    });
+    // A face whose embed failed to decode but that loaded from disk is not
+    // missing, so decode failures count as missing only for keys that ended
+    // up with no image at all and were not already counted as fetch misses.
+    const undecodedMissing = parsed.failedKeys.filter(
+      (key) => !images.has(key) && !failedKeys.includes(key),
+    ).length;
     return {
       layout,
       images,
       failedImagesCount: parsed.failedImagesCount + failedImagesCount,
       failedKeys: [...parsed.failedKeys, ...failedKeys],
-      missingImagesCount: parsed.failedImagesCount + missingImagesCount,
+      missingImagesCount: missingImagesCount + undecodedMissing,
       listingFailed,
       updatedAt,
     };
@@ -752,15 +763,24 @@ export async function saveLayoutToServer(
   // In server mode the retained (sniff-failed) faces are embedded, plus any
   // disk face not confirmed on disk yet; the rest are on disk. In
   // browser mode every user image is embedded.
-  let onDisk: AssetListItem[] = [];
+  // A failed listing must not block a layout save: no face counts as
+  // confirmed, so every disk face stays embedded (subject to the size cap),
+  // and no orphan is deleted from it. The listing is retried after the YAML.
+  let onDisk: AssetListItem[] | null = null;
   let yamlContent: string;
   if (isServerMode) {
-    onDisk = await listAssets(uuid);
+    try {
+      onDisk = await listAssets(uuid);
+    } catch (error) {
+      log("saveLayoutToServer: asset listing failed before save %O", error);
+    }
     // A face is confirmed only when its path is on disk AND these exact bytes
     // are known to be there (loaded from disk, or written by an earlier save).
     // A face replaced this session is not, so it stays embedded until its new
     // bytes are written (#3730).
-    const stored = new Set(onDisk.map((e) => `${e.deviceSlug}/${e.face}`));
+    const stored = new Set(
+      (onDisk ?? []).map((e) => `${e.deviceSlug}/${e.face}`),
+    );
     const unconfirmed = diskFaces.filter(
       (f) => !stored.has(`${f.deviceId}/${f.face}`) || !isImageOnDisk(f.image),
     );
@@ -858,13 +878,25 @@ export async function saveLayoutToServer(
   const revision =
     result?.updatedAt ?? response.headers.get("X-Rackula-Updated-At");
   if (isServerMode && revision) {
+    // Retry a failed listing for the orphan deletes. If it fails again, faces
+    // are still written, then the save reports the listing failure and stays
+    // dirty so the next save cleans up.
+    let listingError: unknown = null;
+    if (onDisk === null) {
+      try {
+        onDisk = await listAssets(uuid);
+      } catch (error) {
+        listingError = error;
+      }
+    }
     await reconcileAfterYaml(
       uuid,
       diskFaces,
-      onDisk,
+      onDisk ?? [],
       referencedDiskFaces(layout, removedTypeFaces),
       revision,
     );
+    if (listingError) throw listingError;
   }
 
   if (!result) {

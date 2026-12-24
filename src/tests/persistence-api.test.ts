@@ -401,6 +401,65 @@ describe("loadSavedLayout server-mode image eager-fetch", () => {
     window.__RACKULA_CONFIG__ = originalConfig;
   });
 
+  /** The server layout YAML with `front` embedded for the placed device. */
+  async function serverLayoutYamlEmbedding(front: string): Promise<string> {
+    const layout = createTestLayout({
+      metadata: { id: UUID },
+      racks: [
+        createTestRack({
+          devices: [
+            createTestDevice({
+              id: DEVICE_ID,
+              front_image: `${DEVICE_ID}.front.png`,
+            }),
+          ],
+        }),
+      ],
+    });
+    return serializeLayoutToYaml(layout, {
+      [placementKey(UUID, DEVICE_ID)]: { front },
+    });
+  }
+
+  // #3730: a save keeps a replaced face embedded until its new bytes are on
+  // disk, so the embed is the newer copy and must win over the disk face.
+  it("loads a pending embedded replacement instead of the older disk face", async () => {
+    const embeddedUrl = `data:image/jpeg;base64,${btoa(
+      String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10),
+    )}`;
+    const fetchMock = routedFetch(await serverLayoutYamlEmbedding(embeddedUrl));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { images } = await loadSavedLayout(UUID);
+
+    expect(images.get(placementKey(UUID, DEVICE_ID))?.front?.dataUrl).toBe(
+      embeddedUrl,
+    );
+    expect(
+      fetchMock.mock.calls.some(([url]) =>
+        String(url).includes(`/${DEVICE_ID}/front`),
+      ),
+    ).toBe(false);
+  });
+
+  it("does not count an undecodable embed that loaded from disk as missing", async () => {
+    vi.stubGlobal(
+      "fetch",
+      routedFetch(
+        await serverLayoutYamlEmbedding("data:image/png;base64,AAAA"),
+      ),
+    );
+
+    const { images, failedImagesCount, missingImagesCount } =
+      await loadSavedLayout(UUID);
+
+    expect(
+      images.get(placementKey(UUID, DEVICE_ID))?.front?.blob,
+    ).toBeInstanceOf(Blob);
+    expect(failedImagesCount).toBeGreaterThan(0);
+    expect(missingImagesCount).toBe(0);
+  });
+
   it("eager-fetches each custom face to a blob-bearing store entry keyed by placement key", async () => {
     const yaml = await serverLayoutYaml();
     vi.stubGlobal("fetch", routedFetch(yaml));
