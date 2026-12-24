@@ -121,7 +121,8 @@ async function fetchFace(
  *   so its own bytes win (snapshot restore, #3730).
  * @returns The merged image map plus the failure data for non-fatal misses.
  *   `missingImagesCount` counts only failures with no `base` fallback, i.e.
- *   images the result is actually missing. `listingFailed` means the
+ *   images the result is actually missing, and `missingFaces` lists them as
+ *   `${key}/${face}`. `listingFailed` means the
  *   device-type faces could not be checked, so their number is unknown.
  */
 export async function eagerFetchServerImages(
@@ -134,6 +135,7 @@ export async function eagerFetchServerImages(
   failedImagesCount: number;
   failedKeys: string[];
   missingImagesCount: number;
+  missingFaces: string[];
   listingFailed: boolean;
 }> {
   const inBase = (key: string, face: AssetFace) => !!base.get(key)?.[face];
@@ -201,14 +203,14 @@ export async function eagerFetchServerImages(
 
   // Merge after the concurrent phase so the map is mutated single-threaded and
   // a device's two faces never race each other's read-modify-write.
-  let missing = 0;
+  const missingFaces: string[] = [];
   for (const { key, face, entry } of await Promise.all(tasks)) {
     if (entry) {
       const existing = images.get(key) ?? {};
       images.set(key, { ...existing, [face]: entry });
     } else {
       failedKeys.push(key);
-      if (!inBase(key, face)) missing++;
+      if (!inBase(key, face)) missingFaces.push(`${key}/${face}`);
     }
   }
 
@@ -216,7 +218,8 @@ export async function eagerFetchServerImages(
     images,
     failedImagesCount: failedKeys.length + (listingFailed ? 1 : 0),
     failedKeys,
-    missingImagesCount: missing,
+    missingImagesCount: missingFaces.length,
+    missingFaces,
     listingFailed,
   };
 }

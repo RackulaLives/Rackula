@@ -1053,6 +1053,42 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
       ).toBe(true);
     });
 
+    function bigFace(): ImageStoreMap {
+      const big = new Uint8Array(900 * 1024);
+      big.set(PNG_BYTES);
+      const dataUrl = `data:image/png;base64,${bytesToBase64(big)}`;
+      return imageMap([[PLACEMENT_KEY, { front: { dataUrl, filename: "b" } }]]);
+    }
+
+    it("fails before the YAML PUT when the early upload of a new over-cap face fails", async () => {
+      const { done, calls } = save(
+        {
+          assetStatus: (method, _url, _rev, yamlSaved) =>
+            method === "PUT" && !yamlSaved ? 500 : undefined,
+        },
+        bigFace(),
+      );
+
+      await expect(done).rejects.toThrow();
+      expect(calls.some(isYamlPut)).toBe(false);
+    });
+
+    it("skips early uploads when the listing failed, since an existing path looks new", async () => {
+      const { done, calls } = save(
+        { listing: ON_DISK, failListings: 1 },
+        bigFace(),
+      );
+      await done;
+
+      const yamlIndex = calls.findIndex(isYamlPut);
+      const frontPuts = calls.filter(isFrontPut);
+      expect(frontPuts.length).toBeGreaterThan(0);
+      for (const put of frontPuts) {
+        expect(calls.indexOf(put)).toBeGreaterThan(yamlIndex);
+        expect(put.revision).toBe(SAVED_REVISION);
+      }
+    });
+
     it("does not upload a face early when it fits in the YAML", async () => {
       const { done, calls } = save({});
       await done;

@@ -30,6 +30,7 @@ import type {
 import {
   serializeLayoutToYaml,
   parseLayoutYamlWithImages,
+  parseYaml,
 } from "$lib/utils/yaml";
 import {
   encodeUserImagesToYaml,
@@ -404,23 +405,29 @@ export async function loadSavedLayout(uuid: string): Promise<{
       images,
       failedImagesCount,
       failedKeys,
-      missingImagesCount,
+      missingFaces,
       listingFailed,
     } = await eagerFetchServerImages(layout, layoutId, parsed.images, {
       preferBase: true,
     });
-    // A face whose embed failed to decode but that loaded from disk is not
-    // missing, so decode failures count as missing only for keys that ended
-    // up with no image at all and were not already counted as fetch misses.
-    const undecodedMissing = parsed.failedKeys.filter(
-      (key) => !images.has(key) && !failedKeys.includes(key),
-    ).length;
+    // Missing faces come from the merged result, per face: fetch misses with
+    // no embedded copy, plus embeds that failed to decode and did not load
+    // from disk either. A valid sibling face never hides a missing one.
+    const missing = new Set(missingFaces);
+    for (const faceKey of await undecodedFaces(
+      yamlContent,
+      parsed.images,
+      parsed.failedKeys,
+    )) {
+      const [key, face] = splitFaceKey(faceKey);
+      if (!images.get(key)?.[face]) missing.add(faceKey);
+    }
     return {
       layout,
       images,
       failedImagesCount: parsed.failedImagesCount + failedImagesCount,
       failedKeys: [...parsed.failedKeys, ...failedKeys],
-      missingImagesCount: missingImagesCount + undecodedMissing,
+      missingImagesCount: missing.size,
       listingFailed,
       updatedAt,
     };
@@ -435,6 +442,44 @@ export async function loadSavedLayout(uuid: string): Promise<{
     listingFailed: false,
     updatedAt,
   };
+}
+
+/**
+ * `${key}/${face}` of embedded faces that failed to decode. The decoder only
+ * reports keys, so the YAML's raw `images` block is read again to tell which
+ * face of a key failed. Only runs when something failed to decode.
+ */
+async function undecodedFaces(
+  yamlContent: string,
+  decoded: ImageStoreMap,
+  failedKeys: string[],
+): Promise<string[]> {
+  if (failedKeys.length === 0) return [];
+  let raw: unknown;
+  try {
+    raw = (await parseYaml<{ images?: unknown }>(yamlContent))?.images;
+  } catch {
+    return [];
+  }
+  if (!raw || typeof raw !== "object") return [];
+  const faces: string[] = [];
+  for (const key of new Set(failedKeys)) {
+    if (!Object.hasOwn(raw, key)) continue;
+    const record: unknown = (raw as Record<string, unknown>)[key];
+    if (!record || typeof record !== "object") continue;
+    for (const face of DISK_FACES) {
+      if (Object.hasOwn(record, face) && !decoded.get(key)?.[face]) {
+        faces.push(`${key}/${face}`);
+      }
+    }
+  }
+  return faces;
+}
+
+/** Split a `${key}/${face}` string; keys never contain "/". */
+function splitFaceKey(faceKey: string): [string, AssetFace] {
+  const slash = faceKey.lastIndexOf("/");
+  return [faceKey.slice(0, slash), faceKey.slice(slash + 1) as AssetFace];
 }
 
 /** The two physical faces written to disk; "both" is never an on-disk face. */
@@ -648,22 +693,34 @@ async function serializeServerYaml(
 }
 
 /**
+ * Statuses on which an early upload is skipped rather than failing the save:
+ * the layout does not exist yet (404, the YAML PUT creates it), the base is
+ * stale (409, the YAML PUT still wins), or the layout is at its asset limit
+ * until orphans are freed after the YAML PUT (507).
+ */
+const EARLY_UPLOAD_SKIP_STATUSES: ReadonlySet<number> = new Set([
+  404, 409, 507,
+]);
+
+/**
  * Upload size-cap-omitted faces at paths not yet on disk before the YAML PUT,
- * guarded by the save's base revision, so a committed YAML that could not
- * embed them is less likely to be left with no copy at all. A new path is not
- * referenced by the last committed YAML, so this never changes what it shows.
- * Best effort: a failure here leaves the face for the post-YAML writes, which
- * re-upload every face under the committed revision either way, since another
- * save may have written different bytes to the same new path. With no base
- * revision nothing is written, since the write would be unguarded.
+ * guarded by the save's base revision, so the committed YAML, which cannot
+ * embed them, never leaves them without a copy. A new path is not referenced
+ * by the last committed YAML, so this never changes what it shows. Any other
+ * failure throws before the YAML PUT and the layout stays dirty (#3730).
+ *
+ * Skipped entirely with no base revision (the write would be unguarded) or no
+ * listing (an existing path could not be told apart from a new one). The
+ * post-YAML writes re-upload every face under the committed revision either
+ * way, since another save may have written different bytes to the same path.
  */
 async function uploadNewOmittedFaces(
   layoutId: string,
   omitted: PendingDiskFace[],
-  stored: ReadonlySet<string>,
+  stored: ReadonlySet<string> | null,
   baseRevision: string | null,
 ): Promise<void> {
-  if (!baseRevision) return;
+  if (!baseRevision || stored === null) return;
   for (const f of omitted) {
     if (stored.has(`${f.deviceId}/${f.face}`)) continue;
     try {
@@ -676,7 +733,12 @@ async function uploadNewOmittedFaces(
         baseRevision,
       );
     } catch (error) {
-      log("saveLayoutToServer: early upload of %s failed %O", f.key, error);
+      const status =
+        error instanceof PersistenceError ? error.statusCode : undefined;
+      if (status === undefined || !EARLY_UPLOAD_SKIP_STATUSES.has(status)) {
+        throw error;
+      }
+      log("saveLayoutToServer: early upload of %s skipped (%d)", f.key, status);
     }
   }
 }
@@ -793,7 +855,7 @@ export async function saveLayoutToServer(
     await uploadNewOmittedFaces(
       uuid,
       serialized.omitted,
-      stored,
+      onDisk === null ? null : stored,
       lastKnownUpdatedAt,
     );
   } else {

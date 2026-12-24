@@ -15,6 +15,7 @@ import {
   createTestLayout,
   createTestRack,
   createTestDevice,
+  createTestDeviceType,
 } from "./factories";
 
 describe("checkApiHealth", () => {
@@ -440,6 +441,27 @@ describe("loadSavedLayout server-mode image eager-fetch", () => {
         String(url).includes(`/${DEVICE_ID}/front`),
       ),
     ).toBe(false);
+  });
+
+  // A valid sibling face must not hide a missing one: the type's rear embed
+  // decodes, its front embed does not, and there is no front on disk.
+  it("counts a missing face even when its sibling face loaded", async () => {
+    const layout = createTestLayout({
+      metadata: { id: UUID },
+      device_types: [createTestDeviceType("custom-type")],
+    });
+    const yaml = await serializeLayoutToYaml(layout, {
+      "custom-type": {
+        front: "data:image/png;base64,AAAA",
+        rear: `data:image/png;base64,${btoa(String.fromCharCode(...PNG_BYTES))}`,
+      },
+    });
+    vi.stubGlobal("fetch", routedFetch(yaml, { failAsset: true }));
+
+    const { images, missingImagesCount } = await loadSavedLayout(UUID);
+
+    expect(images.get("custom-type")?.rear).toBeDefined();
+    expect(missingImagesCount).toBe(1);
   });
 
   it("does not count an undecodable embed that loaded from disk as missing", async () => {
