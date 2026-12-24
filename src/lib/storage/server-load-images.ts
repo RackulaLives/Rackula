@@ -120,8 +120,9 @@ async function fetchFace(
  * @param options.preferBase - Skip the fetch for a face `base` already holds,
  *   so its own bytes win (snapshot restore, #3730).
  * @returns The merged image map plus the failure data for non-fatal misses.
- *   `missingImagesCount` counts only failures with no `base` fallback (plus a
- *   failed listing), i.e. images the result is actually missing.
+ *   `missingImagesCount` counts only failures with no `base` fallback, i.e.
+ *   images the result is actually missing. `listingFailed` means the
+ *   device-type faces could not be checked, so their number is unknown.
  */
 export async function eagerFetchServerImages(
   layout: Layout,
@@ -133,6 +134,7 @@ export async function eagerFetchServerImages(
   failedImagesCount: number;
   failedKeys: string[];
   missingImagesCount: number;
+  listingFailed: boolean;
 }> {
   const inBase = (key: string, face: AssetFace) => !!base.get(key)?.[face];
   const skip = (key: string, face: AssetFace) =>
@@ -214,6 +216,7 @@ export async function eagerFetchServerImages(
     images,
     failedImagesCount: failedKeys.length + (listingFailed ? 1 : 0),
     failedKeys,
-    missingImagesCount: missing + (listingFailed ? 1 : 0),
+    missingImagesCount: missing,
+    listingFailed,
   };
 }

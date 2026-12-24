@@ -961,6 +961,42 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
       );
       expect(calls.some(isFrontPut)).toBe(true);
     });
+
+    // The cap leaves a new face out of the YAML, and the response then carries
+    // no revision, so no post-YAML write happens. The face must already be on
+    // disk from the guarded upload before the YAML PUT.
+    it("uploads a cap-omitted new face before the YAML when no revision comes back", async () => {
+      const big = new Uint8Array(900 * 1024);
+      big.set(PNG_BYTES);
+      const bigDataUrl = `data:image/png;base64,${bytesToBase64(big)}`;
+      const { done, calls } = save(
+        { unreadableYamlResponse: {} },
+        imageMap([
+          [
+            PLACEMENT_KEY,
+            { front: { dataUrl: bigDataUrl, filename: "big.png" } },
+          ],
+        ]),
+      );
+
+      await expect(done).rejects.toThrow(/invalid response/i);
+      const frontPuts = calls.filter(isFrontPut);
+      // eslint-disable-next-line no-restricted-syntax -- the face is written once, before the YAML
+      expect(frontPuts).toHaveLength(1);
+      expect(calls.indexOf(frontPuts[0]!)).toBeLessThan(
+        calls.findIndex(isYamlPut),
+      );
+      expect(frontPuts[0]?.revision).toBe(BASE_REVISION);
+    });
+
+    it("does not upload a face early when it fits in the YAML", async () => {
+      const { done, calls } = save({});
+      await done;
+
+      expect(calls.findIndex(isFrontPut)).toBeGreaterThan(
+        calls.findIndex(isYamlPut),
+      );
+    });
   });
 
   // #3730: a type deleted and re-created under the same slug must not inherit

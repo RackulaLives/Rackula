@@ -630,14 +630,16 @@ async function exportAllServer(): Promise<boolean> {
     // Load layouts concurrently: each is an independent GET, so serializing
     // them makes export time grow linearly with the library size. Count the
     // images the archive is missing: a failed disk read whose embedded copy
-    // made it in is not missing (#3730).
+    // made it in is not missing (#3730). A layout whose asset listing failed
+    // has an unknown number missing, so it is reported separately.
     let missingImages = 0;
+    let uncheckedLayouts = 0;
     const entries: LayoutArchiveEntry[] = await Promise.all(
       valid.map(async (item) => {
-        const { layout, images, missingImagesCount } = await loadSavedLayout(
-          item.id,
-        );
+        const { layout, images, missingImagesCount, listingFailed } =
+          await loadSavedLayout(item.id);
         missingImages += missingImagesCount;
+        if (listingFailed) uncheckedLayouts++;
         return {
           layout,
           images,
@@ -654,9 +656,20 @@ async function exportAllServer(): Promise<boolean> {
     // Portable-copy framing: never the backup boundary, so chip state is left
     // untouched.
     const exported = `Exported a copy of ${entries.length} layout${entries.length > 1 ? "s" : ""}`;
+    const problems: string[] = [];
     if (missingImages > 0) {
+      problems.push(
+        `${missingImages} image${missingImages > 1 ? "s" : ""} couldn't be read and ${missingImages > 1 ? "are" : "is"} missing from it`,
+      );
+    }
+    if (uncheckedLayouts > 0) {
+      problems.push(
+        `images for ${uncheckedLayouts} layout${uncheckedLayouts > 1 ? "s" : ""} couldn't be checked and may be missing`,
+      );
+    }
+    if (problems.length > 0) {
       toastStore.showToast(
-        `${exported}, but ${missingImages} image${missingImages > 1 ? "s" : ""} couldn't be read and ${missingImages > 1 ? "are" : "is"} missing from it`,
+        `${exported}, but ${problems.join("; ")}`,
         "warning",
         0,
       );

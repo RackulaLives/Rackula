@@ -176,6 +176,27 @@ describe("handleExportAll", () => {
       ).toBe(true);
     });
 
+    it("warns that images could not be checked when a layout's asset listing failed", async () => {
+      getLayoutStore().addRack("Rack", 42);
+      getLayoutStore().markClean();
+      mockedList.mockResolvedValue([
+        item("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "One"),
+      ]);
+      mockedLoad.mockResolvedValue({
+        ...loaded("One"),
+        failedImagesCount: 1,
+        listingFailed: true,
+      });
+
+      await handleExportAll();
+
+      const toasts = getToastStore().toasts;
+      expect(toasts.some((t) => t.type === "success")).toBe(false);
+      const warning = toasts.find((t) => t.type === "warning");
+      expect(warning?.message).toMatch(/couldn't be checked/);
+      expect(warning?.message).not.toMatch(/\d+ images? couldn't be read/);
+    });
+
     it("does not warn when a failed read fell back to an embedded image", async () => {
       getLayoutStore().addRack("Rack", 42);
       getLayoutStore().markClean();
@@ -238,6 +259,7 @@ function loaded(name: string) {
     failedImagesCount: 0,
     failedKeys: [] as string[],
     missingImagesCount: 0,
+    listingFailed: false,
     updatedAt: "2026-06-14T00:00:00.000Z",
   };
 }
