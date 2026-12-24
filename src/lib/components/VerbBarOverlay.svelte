@@ -40,9 +40,12 @@
   import { getLayoutStore } from "$lib/stores/layout.svelte";
   import { getCanvasStore } from "$lib/stores/canvas.svelte";
   import { getUIStore } from "$lib/stores/ui.svelte";
+  import { getPlacementStore } from "$lib/stores/placement.svelte";
   import { getStorageMode } from "$lib/storage";
   import {
     anchorKeysForSelection,
+    CANVAS_CONTROL_ANCHOR_KEY,
+    lookupAnchors,
     resolveAnchor,
   } from "$lib/utils/anchor-registry";
 
@@ -68,6 +71,7 @@
   const layout = getLayoutStore();
   const canvas = getCanvasStore();
   const ui = getUIStore();
+  const placement = getPlacementStore();
 
   const ctx = $derived<ActionEnabledContext>({
     hasSelection: selection.hasSelection,
@@ -244,7 +248,12 @@
       target: target.getBoundingClientRect(),
       bar: { width: barRect.width, height: barRect.height },
       viewport: { width: window.innerWidth, height: window.innerHeight },
+      canvas: canvasEl?.getBoundingClientRect(),
       scale: canvas.zoom,
+      // Keep the fixed canvas controls reachable (#3608).
+      reserved: lookupAnchors(CANVAS_CONTROL_ANCHOR_KEY).map((el) =>
+        el.getBoundingClientRect(),
+      ),
     });
 
     if (
@@ -312,6 +321,8 @@
 
   $effect(() => {
     void layout.layout;
+    // Starting or ending placement moves the History group below the banner.
+    void placement.isPlacing;
     // Untracked: a selection change is handled by the effect above, so it must
     // not start this loop.
     if (untrack(() => verbs.length === 0)) return;

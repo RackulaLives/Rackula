@@ -60,12 +60,23 @@ test.describe("Undo/Redo", () => {
     const device = frontDevices(page).first();
     await expect(device).toBeVisible();
 
+    // Select first, then measure: a toast over the device can shift the view
+    // on click, which is not a move and is not on the undo stack.
+    await device.click();
+    let settledY: number | undefined;
+    await expect
+      .poll(async () => {
+        const y = (await device.boundingBox())?.y;
+        const settled = y !== undefined && y === settledY;
+        settledY = y;
+        return settled;
+      })
+      .toBe(true);
     const before = await device.boundingBox();
     expect(before).not.toBeNull();
     if (!before) throw new Error("Could not read device position before move");
 
     // Move the device up with the keyboard.
-    await device.click();
     await page.keyboard.press("ArrowUp");
     await expect
       .poll(async () => (await device.boundingBox())?.y ?? before.y)
