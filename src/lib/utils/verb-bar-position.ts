@@ -94,9 +94,15 @@ export function computeVerbBarPosition(
     return { visible: false, left: 0, top: 0, placement: "above" };
   }
 
-  const minLeft = (canvas?.left ?? 0) + VERB_BAR_MARGIN;
-  const maxLeft =
-    (canvas?.right ?? viewport.width) - bar.width - VERB_BAR_MARGIN;
+  const spanLeft = canvas?.left ?? 0;
+  const spanRight = canvas?.right ?? viewport.width;
+  // Shrink the side margins when the bar fits the span but both margins do not.
+  const inset = Math.max(
+    0,
+    Math.min(VERB_BAR_MARGIN, (spanRight - spanLeft - bar.width) / 2),
+  );
+  const minLeft = spanLeft + inset;
+  const maxLeft = Math.max(minLeft, spanRight - bar.width - inset);
   const maxTop = viewport.height - bar.height - VERB_BAR_MARGIN;
   const clampLeft = (left: number) =>
     Math.max(minLeft, Math.min(left, maxLeft));

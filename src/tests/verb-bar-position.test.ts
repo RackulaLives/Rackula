@@ -231,6 +231,15 @@ describe("computeVerbBarPosition - canvas bounds", () => {
     expect(result.left).toBeGreaterThanOrEqual(canvas.left);
     expect(result.left + bar.width).toBeLessThanOrEqual(canvas.right);
   });
+
+  it("narrows the margins so a bar that just fits stays inside the canvas", () => {
+    const bar: Size = { width: 383, height: 36 };
+    const canvas = { left: 320, right: 705 };
+    const target = makeRect(300, 400, 120, 24);
+    const result = computeVerbBarPosition(input({ target, bar, canvas }));
+    expect(result.left).toBeGreaterThanOrEqual(canvas.left);
+    expect(result.left + bar.width).toBeLessThanOrEqual(canvas.right);
+  });
 });
 
 describe("computeVerbBarPosition - reserved areas (#3608)", () => {
