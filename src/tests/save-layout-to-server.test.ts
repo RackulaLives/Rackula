@@ -989,6 +989,30 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
       expect(frontPuts[0]?.revision).toBe(BASE_REVISION);
     });
 
+    // Two saves can write different bytes to the same new path before their
+    // YAML PUTs, so the committed save writes its face again under its revision.
+    it("re-uploads an early-uploaded face after the YAML under the committed revision", async () => {
+      const big = new Uint8Array(900 * 1024);
+      big.set(PNG_BYTES);
+      const bigDataUrl = `data:image/png;base64,${bytesToBase64(big)}`;
+      const { done, calls } = save(
+        {},
+        imageMap([
+          [
+            PLACEMENT_KEY,
+            { front: { dataUrl: bigDataUrl, filename: "big.png" } },
+          ],
+        ]),
+      );
+      await done;
+
+      const yamlIndex = calls.findIndex(isYamlPut);
+      const frontPuts = calls.filter(isFrontPut);
+      expect(calls.indexOf(frontPuts[0]!)).toBeLessThan(yamlIndex);
+      expect(frontPuts.at(-1)?.revision).toBe(SAVED_REVISION);
+      expect(calls.indexOf(frontPuts.at(-1)!)).toBeGreaterThan(yamlIndex);
+    });
+
     it("does not upload a face early when it fits in the YAML", async () => {
       const { done, calls } = save({});
       await done;

@@ -579,7 +579,6 @@ async function reconcileAfterYaml(
   onDisk: AssetListItem[],
   referencedFaces: Set<string>,
   revision: string,
-  writtenEarly: ReadonlySet<PendingDiskFace> = new Set(),
 ): Promise<void> {
   const desired = new Set(diskFaces.map((f) => `${f.deviceId}/${f.face}`));
   for (const entry of onDisk) {
@@ -589,8 +588,6 @@ async function reconcileAfterYaml(
     }
   }
   for (const f of diskFaces) {
-    // A new path written before the YAML PUT has no competing copy to replace.
-    if (writtenEarly.has(f)) continue;
     await putAsset(
       layoutId,
       f.deviceId,
@@ -644,18 +641,18 @@ async function serializeServerYaml(
  * guarded by the save's base revision, so a committed YAML that could not
  * embed them is less likely to be left with no copy at all. A new path is not
  * referenced by the last committed YAML, so this never changes what it shows.
- * Best effort: a failure here leaves the face for the post-YAML writes. With
- * no base revision nothing is written, since the write would be unguarded.
- * Returns the faces that were written.
+ * Best effort: a failure here leaves the face for the post-YAML writes, which
+ * re-upload every face under the committed revision either way, since another
+ * save may have written different bytes to the same new path. With no base
+ * revision nothing is written, since the write would be unguarded.
  */
 async function uploadNewOmittedFaces(
   layoutId: string,
   omitted: PendingDiskFace[],
   stored: ReadonlySet<string>,
   baseRevision: string | null,
-): Promise<Set<PendingDiskFace>> {
-  const written = new Set<PendingDiskFace>();
-  if (!baseRevision) return written;
+): Promise<void> {
+  if (!baseRevision) return;
   for (const f of omitted) {
     if (stored.has(`${f.deviceId}/${f.face}`)) continue;
     try {
@@ -667,13 +664,10 @@ async function uploadNewOmittedFaces(
         f.contentType,
         baseRevision,
       );
-      markImageOnDisk(f.image);
-      written.add(f);
     } catch (error) {
       log("saveLayoutToServer: early upload of %s failed %O", f.key, error);
     }
   }
-  return written;
 }
 
 /**
@@ -759,7 +753,6 @@ export async function saveLayoutToServer(
   // disk face not confirmed on disk yet; the rest are on disk. In
   // browser mode every user image is embedded.
   let onDisk: AssetListItem[] = [];
-  let writtenEarly = new Set<PendingDiskFace>();
   let yamlContent: string;
   if (isServerMode) {
     onDisk = await listAssets(uuid);
@@ -777,7 +770,7 @@ export async function saveLayoutToServer(
       unconfirmed,
     );
     yamlContent = serialized.yaml;
-    writtenEarly = await uploadNewOmittedFaces(
+    await uploadNewOmittedFaces(
       uuid,
       serialized.omitted,
       stored,
@@ -871,7 +864,6 @@ export async function saveLayoutToServer(
       onDisk,
       referencedDiskFaces(layout, removedTypeFaces),
       revision,
-      writtenEarly,
     );
   }
 
