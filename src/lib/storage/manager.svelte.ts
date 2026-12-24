@@ -460,12 +460,13 @@ export async function handleSaveToServer(isManual = false): Promise<boolean> {
     }
     const snapshot = structuredClone($state.snapshot(layoutStore.layout));
     const imagesSnapshot = getImageStore().getUserImages();
+    const removedTypeFacesSnapshot = getImageStore().getRemovedTypeFaces();
     const result = await trackInFlightSave(
       saveLayoutToServer(
         snapshot,
         imagesSnapshot,
         getServerBaseUpdatedAt(),
-        getImageStore().getRemovedTypeFaces(),
+        removedTypeFacesSnapshot,
       ),
     );
     finalizeSuccessfulSave(
@@ -628,14 +629,15 @@ async function exportAllServer(): Promise<boolean> {
     }
     // Load layouts concurrently: each is an independent GET, so serializing
     // them makes export time grow linearly with the library size. Count the
-    // images that could not be read, which the archive is missing (#3730).
+    // images the archive is missing: a failed disk read whose embedded copy
+    // made it in is not missing (#3730).
     let missingImages = 0;
     const entries: LayoutArchiveEntry[] = await Promise.all(
       valid.map(async (item) => {
-        const { layout, images, failedImagesCount } = await loadSavedLayout(
+        const { layout, images, missingImagesCount } = await loadSavedLayout(
           item.id,
         );
-        missingImages += failedImagesCount;
+        missingImages += missingImagesCount;
         return {
           layout,
           images,
@@ -866,6 +868,7 @@ export function initPersistenceEffects(): void {
     const abandonGeneration = _abandonGeneration;
     const snapshot = structuredClone($state.snapshot(layout));
     const imagesSnapshot = getImageStore().getUserImages();
+    const removedTypeFacesSnapshot = getImageStore().getRemovedTypeFaces();
     _serverSavePending = true;
     serverSaveTimer = setTimeout(async () => {
       // Clear pending state before the await: a stale continuation must not
@@ -880,6 +883,7 @@ export function initPersistenceEffects(): void {
             snapshot,
             imagesSnapshot,
             getServerBaseUpdatedAt(),
+            removedTypeFacesSnapshot,
           ),
         );
         // Only clear dirty/session state if no newer save was scheduled while

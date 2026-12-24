@@ -100,6 +100,8 @@ export function createDeleteDeviceTypeCommand(
   // under the (possibly remapped) device ids — placeDeviceRaw can change the
   // id if it collides with another rack device (#1363).
   const restoredDeviceIdMap = new Map<string, string>();
+  // Removal markers this slug already carried before execute() (#3730).
+  let priorRemovedFaces: ("front" | "rear")[] = [];
 
   // Snapshot all images associated with this device type
   const imageStore = getImageStore();
@@ -124,6 +126,12 @@ export function createDeleteDeviceTypeCommand(
       // Clean up images (moved from raw mutator)
       const imgStore = getImageStore();
       imgStore.removeAllDeviceImages(deviceTypeCopy.slug);
+      // Remember which faces an earlier deletion of this slug had already
+      // marked, so undo restores them rather than clearing them (#3730).
+      const removed = imgStore.getRemovedTypeFaces();
+      priorRemovedFaces = (["front", "rear"] as const).filter((face) =>
+        removed.has(`${deviceTypeCopy.slug}/${face}`),
+      );
       imgStore.markTypeImagesRemoved(deviceTypeCopy.slug);
       // Remove placement images at both the snapshot id and any remapped id
       // left over from a prior undo (otherwise redo leaks an orphan key).
@@ -139,6 +147,10 @@ export function createDeleteDeviceTypeCommand(
     undo() {
       store.addDeviceTypeRaw(deviceTypeCopy);
       getImageStore().unmarkTypeImagesRemoved(deviceTypeCopy.slug);
+      getImageStore().markTypeImagesRemoved(
+        deviceTypeCopy.slug,
+        priorRemovedFaces,
+      );
       // Restore devices to their original racks
       const previousActiveRack = store.getActiveRackId();
       const imgStore = getImageStore();

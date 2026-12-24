@@ -96,10 +96,10 @@ function makeRoutedFetch(opts?: {
   }>;
   failAssetPut?: boolean;
   /**
-   * The YAML PUT's `diverged` field. Defaults to false; null omits the field,
-   * as a server that predates it does.
+   * Make the YAML PUT's 2xx body unreadable. `revisionHeader` sets the
+   * X-Rackula-Updated-At response header on that reply.
    */
-  diverged?: boolean | null;
+  unreadableYamlResponse?: { revisionHeader?: string };
   /**
    * Override the status of an asset PUT/DELETE. `yamlSaved` is true once the
    * YAML PUT has been answered, so a test can fail a write in one phase only.
@@ -145,13 +145,17 @@ function makeRoutedFetch(opts?: {
       }
       // PUT /layouts/:uuid  (YAML save)
       if (method === "PUT") yamlSaved = true;
+      if (opts?.unreadableYamlResponse) {
+        const header = opts.unreadableYamlResponse.revisionHeader;
+        return new Response("not json", {
+          status: 200,
+          headers: header ? { "X-Rackula-Updated-At": header } : {},
+        });
+      }
       return new Response(
         JSON.stringify({
           id: SERVER_UUID,
           updatedAt: SAVED_REVISION,
-          ...(opts?.diverged === null
-            ? {}
-            : { diverged: opts?.diverged ?? false }),
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
@@ -396,8 +400,10 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
     );
   });
 
-  it("omits the embedded base64 images block from the YAML body", async () => {
-    const { fetchMock, calls } = makeRoutedFetch();
+  it("omits a face already on disk from the YAML body", async () => {
+    const { fetchMock, calls } = makeRoutedFetch({
+      listing: [{ deviceSlug: DEVICE_ID, face: "front", ext: "png", size: 16 }],
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     await saveLayoutToServer(
@@ -532,7 +538,9 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
   });
 
   it("migrate-on-save: writes an embedded-only image to disk and drops the embed", async () => {
-    const { fetchMock, calls } = makeRoutedFetch();
+    const { fetchMock, calls } = makeRoutedFetch({
+      listing: [{ deviceSlug: DEVICE_ID, face: "front", ext: "png", size: 16 }],
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     await saveLayoutToServer(
@@ -554,7 +562,11 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
     // Custom device-type images are keyed by the bare device-type slug (e.g.
     // "server-1u"). They are the images a user attaches when creating a custom
     // device, so they must reach disk too or the YAML outgrows the 1MB cap.
-    const { fetchMock, calls } = makeRoutedFetch();
+    const { fetchMock, calls } = makeRoutedFetch({
+      listing: [
+        { deviceSlug: "server-1u", face: "front", ext: "png", size: 16 },
+      ],
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     await saveLayoutToServer(
@@ -576,7 +588,12 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
   });
 
   it("routes placement-keyed and device-type images to disk in one save", async () => {
-    const { fetchMock, calls } = makeRoutedFetch();
+    const { fetchMock, calls } = makeRoutedFetch({
+      listing: [
+        { deviceSlug: DEVICE_ID, face: "front", ext: "png", size: 16 },
+        { deviceSlug: "server-1u", face: "front", ext: "png", size: 16 },
+      ],
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     await saveLayoutToServer(
@@ -639,7 +656,11 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
   // It is a device type, not a placement key, so it must not take the
   // placement path (which would throw and fail the whole save).
   it("writes a device-type image whose slug starts with placement- to disk under its slug", async () => {
-    const { fetchMock, calls } = makeRoutedFetch();
+    const { fetchMock, calls } = makeRoutedFetch({
+      listing: [
+        { deviceSlug: "placement-router", face: "front", ext: "png", size: 16 },
+      ],
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     await saveLayoutToServer(
@@ -751,6 +772,9 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
   describe("durability (#3730)", () => {
     const BASE_REVISION = "2026-06-19T00:00:00.000Z";
     const FRONT_URL = `/assets/${SERVER_UUID}/${DEVICE_ID}/front`;
+    const ON_DISK = [
+      { deviceSlug: DEVICE_ID, face: "front", ext: "png", size: 9 },
+    ];
     const isYamlPut = (c: FetchCall) =>
       c.method === "PUT" && /\/layouts\/[^/]+$/.test(c.url);
     const isFrontPut = (c: FetchCall) =>
@@ -758,41 +782,50 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
 
     function save(
       fetchOpts: Parameters<typeof makeRoutedFetch>[0],
-      base: string | null = BASE_REVISION,
+      images: ImageStoreMap = imageMap([[PLACEMENT_KEY, userFace()]]),
     ) {
       const { fetchMock, calls } = makeRoutedFetch(fetchOpts);
       vi.stubGlobal("fetch", fetchMock);
       const done = saveLayoutToServer(
         createTestLayout({ metadata: { id: SERVER_UUID } }),
-        imageMap([[PLACEMENT_KEY, userFace()]]),
-        base,
+        images,
+        BASE_REVISION,
       );
       return { done, calls };
     }
 
-    it("uploads a face before the YAML that stops embedding it is saved", async () => {
+    it("uploads faces only after the YAML PUT, under the revision it returned", async () => {
+      const { done, calls } = save({ listing: ON_DISK });
+      await done;
+
+      const yamlIndex = calls.findIndex(isYamlPut);
+      const frontPuts = calls.filter(isFrontPut);
+      // eslint-disable-next-line no-restricted-syntax -- each face is uploaded exactly once per save
+      expect(frontPuts).toHaveLength(1);
+      expect(calls.findIndex(isFrontPut)).toBeGreaterThan(yamlIndex);
+      expect(frontPuts[0]?.revision).toBe(SAVED_REVISION);
+    });
+
+    it("keeps a face embedded in the YAML until the listing shows it on disk", async () => {
       const { done, calls } = save({});
       await done;
 
-      expect(calls.findIndex(isFrontPut)).toBeLessThan(
-        calls.findIndex(isYamlPut),
-      );
+      const yamlPut = calls.find(isYamlPut);
+      expect(String(yamlPut?.body)).toContain(PNG_DATA_URL);
     });
 
-    it("a failed face upload leaves the stored YAML untouched", async () => {
+    it("a failed upload after the YAML rejects the save and the YAML still embeds the face", async () => {
       const { done, calls } = save({
         assetStatus: (method) => (method === "PUT" ? 500 : undefined),
       });
 
       await expect(done).rejects.toThrow();
-      expect(calls.some(isYamlPut)).toBe(false);
+      expect(String(calls.find(isYamlPut)?.body)).toContain(PNG_DATA_URL);
     });
 
     it("never deletes a face it is replacing, even when the replacement fails", async () => {
       const { done, calls } = save({
-        listing: [
-          { deviceSlug: DEVICE_ID, face: "front", ext: "png", size: 9 },
-        ],
+        listing: ON_DISK,
         assetStatus: (method) => (method === "PUT" ? 500 : undefined),
       });
 
@@ -800,28 +833,13 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
       expect(calls.some((c) => c.method === "DELETE")).toBe(false);
     });
 
-    it("uploads faces after the YAML when the layout does not exist yet", async () => {
-      const { done, calls } = save(
-        {
-          assetStatus: (method, _url, _rev, yamlSaved) =>
-            method === "PUT" && !yamlSaved ? 404 : undefined,
-        },
-        null,
-      );
-      await done;
-
-      const yamlIndex = calls.findIndex(isYamlPut);
-      const lastFrontPut = calls.findLastIndex(isFrontPut);
-      expect(lastFrontPut).toBeGreaterThan(yamlIndex);
-      expect(calls[lastFrontPut]?.revision).toBe(SAVED_REVISION);
-    });
-
-    it("at the asset limit, frees removed faces before uploading a new one", async () => {
+    it("at the asset limit, frees removed faces before uploading", async () => {
       const ORPHAN = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
       const { done, calls } = save({
-        listing: [{ deviceSlug: ORPHAN, face: "front", ext: "png", size: 9 }],
-        assetStatus: (method, _url, _rev, yamlSaved) =>
-          method === "PUT" && !yamlSaved ? 507 : undefined,
+        listing: [
+          ...ON_DISK,
+          { deviceSlug: ORPHAN, face: "front", ext: "png", size: 9 },
+        ],
       });
       await done;
 
@@ -829,74 +847,59 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
         (c) => c.method === "DELETE" && c.url.includes(`/${ORPHAN}/front`),
       );
       expect(orphanDelete).toBeGreaterThan(calls.findIndex(isYamlPut));
-      expect(calls.findLastIndex(isFrontPut)).toBeGreaterThan(orphanDelete);
+      expect(calls[orphanDelete]?.revision).toBe(SAVED_REVISION);
+      expect(calls.findIndex(isFrontPut)).toBeGreaterThan(orphanDelete);
     });
 
-    it("ties asset writes to the revision that authorized them", async () => {
-      const ORPHAN = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-      const { done, calls } = save({
-        listing: [{ deviceSlug: ORPHAN, face: "front", ext: "png", size: 9 }],
-      });
-      await done;
-
-      expect(calls.find(isFrontPut)?.revision).toBe(BASE_REVISION);
-      const orphanDelete = calls.find((c) => c.method === "DELETE");
-      expect(orphanDelete?.revision).toBe(SAVED_REVISION);
-    });
-
-    it("a save from a stale base re-uploads under the revision it wrote", async () => {
-      const { done, calls } = save({
-        assetStatus: (method, _url, revision) =>
-          method === "PUT" && revision === BASE_REVISION ? 409 : undefined,
-      });
-      await done;
-
-      const lastFrontPut = calls.findLastIndex(isFrontPut);
-      expect(lastFrontPut).toBeGreaterThan(calls.findIndex(isYamlPut));
-      expect(calls[lastFrontPut]?.revision).toBe(SAVED_REVISION);
-    });
-
-    it("uploads each face once when no other save intervened", async () => {
-      const { done, calls } = save({});
-      await done;
-
-      // eslint-disable-next-line no-restricted-syntax -- a non-conflicting save uploads the face exactly once
-      expect(calls.filter(isFrontPut)).toHaveLength(1);
-    });
-
-    // Another save can upload its faces and its YAML between this save's face
-    // uploads and its YAML PUT. This YAML still wins, so its faces must win too.
-    it("re-uploads every face under the new revision when its base was overtaken", async () => {
-      const { done, calls } = save({ diverged: true });
-      await done;
-
-      const lastFrontPut = calls.findLastIndex(isFrontPut);
-      expect(lastFrontPut).toBeGreaterThan(calls.findIndex(isYamlPut));
-      expect(calls[lastFrontPut]?.revision).toBe(SAVED_REVISION);
-    });
-
-    // A server without the `diverged` field also lacks the asset revision
-    // guard, so the pre-YAML uploads were unchecked.
-    it("re-uploads every face when the server does not report divergence", async () => {
-      const { done, calls } = save({ diverged: null });
-      await done;
-
-      const lastFrontPut = calls.findLastIndex(isFrontPut);
-      expect(lastFrontPut).toBeGreaterThan(calls.findIndex(isYamlPut));
-      expect(calls[lastFrontPut]?.revision).toBe(SAVED_REVISION);
-    });
-
-    it("rejects the save when a newer save lands before its asset writes finish", async () => {
+    it("rejects the save when a newer save lands before its asset writes", async () => {
       const { done } = save({
-        assetStatus: (method, _url, _rev, yamlSaved) =>
-          method === "PUT" && yamlSaved
-            ? 409
-            : method === "PUT"
-              ? 404
-              : undefined,
+        assetStatus: (method) => (method === "PUT" ? 409 : undefined),
       });
 
       await expect(done).rejects.toMatchObject({ statusCode: 409 });
+    });
+
+    it("still writes faces when the save response body is unreadable, using the header revision", async () => {
+      const { done, calls } = save({
+        listing: ON_DISK,
+        unreadableYamlResponse: { revisionHeader: SAVED_REVISION },
+      });
+
+      await expect(done).rejects.toThrow(/invalid response/i);
+      expect(calls.find(isFrontPut)?.revision).toBe(SAVED_REVISION);
+    });
+
+    it("writes faces unguarded when no revision is available", async () => {
+      const { done, calls } = save({
+        listing: ON_DISK,
+        unreadableYamlResponse: {},
+      });
+
+      await expect(done).rejects.toThrow(/invalid response/i);
+      const frontPut = calls.find(isFrontPut);
+      expect(frontPut).toBeDefined();
+      expect(frontPut?.revision).toBeNull();
+    });
+
+    it("leaves pending faces out of the YAML when embedding them would exceed the size cap", async () => {
+      const big = new Uint8Array(900 * 1024);
+      big.set(PNG_BYTES);
+      const bigDataUrl = `data:image/png;base64,${bytesToBase64(big)}`;
+      const { done, calls } = save(
+        {},
+        imageMap([
+          [
+            PLACEMENT_KEY,
+            { front: { dataUrl: bigDataUrl, filename: "big.png" } },
+          ],
+        ]),
+      );
+      await done;
+
+      expect(String(calls.find(isYamlPut)?.body)).not.toContain(
+        "data:image/png;base64",
+      );
+      expect(calls.some(isFrontPut)).toBe(true);
     });
   });
 

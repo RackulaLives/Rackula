@@ -25,20 +25,14 @@ export interface StorageDriver {
    * authoritative identity); when absent a new UUID is minted. `echoedUpdatedAt`
    * is the updatedAt the client last received; a mismatch with the stored copy
    * snapshots the diverged copy before overwriting it. Returns the stored copy's
-   * new (strictly monotonic) updatedAt, and `diverged` when the echoed
-   * updatedAt did not match the copy this save overwrote.
+   * new (strictly monotonic) updatedAt.
    */
   saveLayout(
     yamlContent: string,
     existingId?: string,
     echoedUpdatedAt?: string,
     options?: { preCarrierMigration?: boolean },
-  ): Promise<{
-    id: string;
-    isNew: boolean;
-    updatedAt: string;
-    diverged?: boolean;
-  }>;
+  ): Promise<{ id: string; isNew: boolean; updatedAt: string }>;
   /** Delete a layout by UUID. Returns false if it did not exist. */
   deleteLayout(uuid: string): Promise<boolean>;
   /** Whether a layout with this UUID exists. */

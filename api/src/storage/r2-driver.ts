@@ -292,12 +292,7 @@ export function createR2Driver(bucket: R2BucketLike): StorageDriver {
     existingId?: string,
     echoedUpdatedAt?: string,
     options?: { preCarrierMigration?: boolean },
-  ): Promise<{
-    id: string;
-    isNew: boolean;
-    updatedAt: string;
-    diverged: boolean;
-  }> {
+  ): Promise<{ id: string; isNew: boolean; updatedAt: string }> {
     // Parse + validate, matching the filesystem driver's error contract so the
     // route maps failures to 400 the same way on both backends.
     let parsed: unknown;
@@ -338,12 +333,10 @@ export function createR2Driver(bucket: R2BucketLike): StorageDriver {
         ? (current.customMetadata?.updatedAt ?? current.uploaded.toISOString())
         : undefined;
       const updatedAt = nextUpdatedAt(storedUpdatedAt);
-      const diverged =
-        current !== null &&
-        echoedUpdatedAt !== undefined &&
-        storedUpdatedAt !== echoedUpdatedAt;
 
       if (current) {
+        const diverged =
+          echoedUpdatedAt !== undefined && storedUpdatedAt !== echoedUpdatedAt;
         // Read the prior bytes once if either the rolling snapshot (echo
         // divergence) or the durable pre-carrier backup needs them.
         const existingContent =
@@ -375,7 +368,7 @@ export function createR2Driver(bucket: R2BucketLike): StorageDriver {
         httpMetadata: { contentType: "text/yaml" },
       });
       if (put !== null) {
-        return { id: uuid, isNew, updatedAt, diverged };
+        return { id: uuid, isNew, updatedAt };
       }
       // Lost the conditional write: another writer changed the object between
       // our read and our PUT. Re-read, snapshot the now-current copy (the next

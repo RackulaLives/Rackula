@@ -487,6 +487,76 @@ describe("loadSavedLayout server-mode image eager-fetch", () => {
     expect(failedImagesCount).toBe(0);
   });
 
+  it("keeps a restored snapshot's own embedded face instead of the live one", async () => {
+    const layout = createTestLayout({
+      metadata: { id: UUID },
+      racks: [
+        createTestRack({
+          devices: [
+            createTestDevice({ id: DEVICE_ID, front_image: "front.png" }),
+          ],
+        }),
+      ],
+    });
+    const embeddedUrl = `data:image/jpeg;base64,${btoa(
+      String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10),
+    )}`;
+    const { encodeUserImagesToYaml } =
+      await import("$lib/utils/image-encoding");
+    const { serialized } = encodeUserImagesToYaml(
+      new Map([
+        [
+          placementKey(UUID, DEVICE_ID),
+          { front: { dataUrl: embeddedUrl, filename: "front.jpg" } },
+        ],
+      ]),
+    );
+    const fetchMock = routedFetch(
+      await serializeLayoutToYaml(layout, serialized),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { images } = await loadSnapshot(
+      UUID,
+      "my-layout~20260615-143005.yaml",
+    );
+
+    expect(images.get(placementKey(UUID, DEVICE_ID))?.front?.dataUrl).toBe(
+      embeddedUrl,
+    );
+    expect(
+      fetchMock.mock.calls.some(([url]) =>
+        String(url).includes(`/${DEVICE_ID}/`),
+      ),
+    ).toBe(false);
+  });
+
+  it("skips live asset reads when the snapshot names another layout, and warns", async () => {
+    const OTHER = "22222222-2222-4222-8222-222222222222";
+    const layout = createTestLayout({
+      metadata: { id: OTHER },
+      racks: [
+        createTestRack({
+          devices: [
+            createTestDevice({ id: DEVICE_ID, front_image: "front.png" }),
+          ],
+        }),
+      ],
+    });
+    const fetchMock = routedFetch(await serializeLayoutToYaml(layout, ""));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { failedImagesCount } = await loadSnapshot(
+      UUID,
+      "my-layout~20260615-143005.yaml",
+    );
+
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes("/assets/")),
+    ).toBe(false);
+    expect(failedImagesCount).toBeGreaterThan(0);
+  });
+
   it("reports a restored snapshot's faces that are gone from the asset store", async () => {
     const yaml = await serverLayoutYaml();
     vi.stubGlobal("fetch", routedFetch(yaml, { failAsset: true }));

@@ -160,7 +160,11 @@ describe("handleExportAll", () => {
       mockedList.mockResolvedValue([
         item("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "One"),
       ]);
-      mockedLoad.mockResolvedValue({ ...loaded("One"), failedImagesCount: 2 });
+      mockedLoad.mockResolvedValue({
+        ...loaded("One"),
+        failedImagesCount: 2,
+        missingImagesCount: 2,
+      });
 
       const ok = await handleExportAll();
 
@@ -170,6 +174,21 @@ describe("handleExportAll", () => {
       expect(
         toasts.some((t) => t.type === "warning" && /2 images/.test(t.message)),
       ).toBe(true);
+    });
+
+    it("does not warn when a failed read fell back to an embedded image", async () => {
+      getLayoutStore().addRack("Rack", 42);
+      getLayoutStore().markClean();
+      mockedList.mockResolvedValue([
+        item("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "One"),
+      ]);
+      mockedLoad.mockResolvedValue({ ...loaded("One"), failedImagesCount: 1 });
+
+      await handleExportAll();
+
+      const toasts = getToastStore().toasts;
+      expect(toasts.some((t) => t.type === "warning")).toBe(false);
+      expect(toasts.some((t) => t.type === "success")).toBe(true);
     });
 
     it("does nothing when the server has no exportable layouts", async () => {
@@ -218,6 +237,7 @@ function loaded(name: string) {
     images: new Map() as ImageStoreMap,
     failedImagesCount: 0,
     failedKeys: [] as string[],
+    missingImagesCount: 0,
     updatedAt: "2026-06-14T00:00:00.000Z",
   };
 }

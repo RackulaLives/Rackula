@@ -300,6 +300,37 @@ describe("Image Undo — Device Type Deletion", () => {
     expect(() => cmd.undo()).not.toThrow();
   });
 
+  // #3730: delete, re-create, delete again, then undo the second delete. The
+  // first deletion's markers must survive, or the old disk faces would attach
+  // to the re-created type on the next save.
+  it("undoing a repeat delete keeps the earlier deletion's markers", () => {
+    const deviceType = createTestDeviceType({ slug: "reused-slug" });
+    const deviceTypes = [deviceType];
+    const store = createMockDeviceTypeStore(deviceTypes, []);
+    const imageStore = getImageStore();
+
+    createDeleteDeviceTypeCommand(
+      deviceType,
+      [],
+      store,
+      TEST_LAYOUT_ID,
+    ).execute();
+    store.addDeviceTypeRaw(deviceType);
+    const second = createDeleteDeviceTypeCommand(
+      deviceType,
+      [],
+      store,
+      TEST_LAYOUT_ID,
+    );
+    second.execute();
+    second.undo();
+
+    expect([...imageStore.getRemovedTypeFaces()].sort()).toEqual([
+      "reused-slug/front",
+      "reused-slug/rear",
+    ]);
+  });
+
   // #3730: a deleted type's on-disk faces must be deleted on the next server
   // save even if a new type reuses the slug, so the deletion is recorded.
   it("records a deleted type's faces as removed until undo or a new image", () => {

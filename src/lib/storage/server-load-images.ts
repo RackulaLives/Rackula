@@ -114,17 +114,26 @@ async function fetchFace(
  *   embedded `images:` block). Eager-fetched faces are merged on top so a
  *   migrated layout displays from disk while a not-yet-migrated one still shows
  *   its embedded bytes.
+ * @param options.preferBase - Skip the fetch for a face `base` already holds,
+ *   so its own bytes win (snapshot restore, #3730).
  * @returns The merged image map plus the failure data for non-fatal misses.
+ *   `missingImagesCount` counts only failures with no `base` fallback (plus a
+ *   failed listing), i.e. images the result is actually missing.
  */
 export async function eagerFetchServerImages(
   layout: Layout,
   layoutId: string,
   base: ImageStoreMap,
+  options: { preferBase?: boolean } = {},
 ): Promise<{
   images: ImageStoreMap;
   failedImagesCount: number;
   failedKeys: string[];
+  missingImagesCount: number;
 }> {
+  const inBase = (key: string, face: AssetFace) => !!base.get(key)?.[face];
+  const skip = (key: string, face: AssetFace) =>
+    options.preferBase === true && inBase(key, face);
   const images: ImageStoreMap = new Map(base);
   const failedKeys: string[] = [];
 
@@ -154,7 +163,7 @@ export async function eagerFetchServerImages(
     }
 
     for (const face of FACES) {
-      if (!faceReference(device, face)) continue;
+      if (!faceReference(device, face) || skip(key, face)) continue;
 
       if (wireDeviceId === null) {
         tasks.push(Promise.resolve({ key, face }));
@@ -176,6 +185,7 @@ export async function eagerFetchServerImages(
       for (const asset of await listAssets(layoutId)) {
         const slug = asset.deviceSlug;
         if (isPlacedDeviceAssetSlug(slug) || !typeSlugs.has(slug)) continue;
+        if (skip(slug, asset.face)) continue;
         tasks.push(fetchFace(layoutId, slug, slug, asset.face));
       }
     } catch (error) {
@@ -186,12 +196,14 @@ export async function eagerFetchServerImages(
 
   // Merge after the concurrent phase so the map is mutated single-threaded and
   // a device's two faces never race each other's read-modify-write.
+  let missing = 0;
   for (const { key, face, entry } of await Promise.all(tasks)) {
     if (entry) {
       const existing = images.get(key) ?? {};
       images.set(key, { ...existing, [face]: entry });
     } else {
       failedKeys.push(key);
+      if (!inBase(key, face)) missing++;
     }
   }
 
@@ -199,5 +211,6 @@ export async function eagerFetchServerImages(
     images,
     failedImagesCount: failedKeys.length + (listingFailed ? 1 : 0),
     failedKeys,
+    missingImagesCount: missing + (listingFailed ? 1 : 0),
   };
 }

@@ -7,7 +7,7 @@ import { saveLayoutToServer, type SaveLayoutResult } from "$lib/storage/api";
 import { setServerBaseUpdatedAt } from "$lib/storage/server-base";
 import { getLayoutStore, resetLayoutStore } from "$lib/stores/layout.svelte";
 import { resetToastStore } from "$lib/stores/toast.svelte";
-import { resetImageStore } from "$lib/stores/images.svelte";
+import { getImageStore, resetImageStore } from "$lib/stores/images.svelte";
 import { setApiAvailable } from "$lib/storage/availability.svelte";
 import { createTestLayout } from "./factories";
 
@@ -84,6 +84,32 @@ describe("auto-save effect survives an availability flip mid-flight (#2936)", ()
     // The in-flight save now resolves successfully.
     resolveSave?.({ id: UUID, updatedAt: "2026-06-20T00:00:00.000Z" });
     await vi.waitFor(() => expect(layoutStore.isDirty).toBe(false));
+
+    view.unmount();
+  });
+
+  // #3730: a type deleted and re-created before the autosave fires must not
+  // keep the old type's disk faces, so the autosave passes the markers too.
+  it("passes the removed device-type faces to the autosave", async () => {
+    const layoutStore = getLayoutStore();
+    layoutStore.loadLayout(createTestLayout({ metadata: { id: UUID } }));
+    layoutStore.markStarted();
+    getImageStore().markTypeImagesRemoved("reused-slug");
+    layoutStore.markDirty();
+    vi.mocked(saveLayoutToServer).mockResolvedValue({
+      id: UUID,
+      updatedAt: "2026-06-20T00:00:00.000Z",
+    });
+
+    const view = render(TestPersistenceAutosave);
+    await tick();
+    await vi.advanceTimersByTimeAsync(2000);
+
+    const removed = vi.mocked(saveLayoutToServer).mock.calls[0]?.[3];
+    expect([...(removed ?? [])].sort()).toEqual([
+      "reused-slug/front",
+      "reused-slug/rear",
+    ]);
 
     view.unmount();
   });

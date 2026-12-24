@@ -759,12 +759,7 @@ export async function saveLayout(
   existingId?: string,
   echoedUpdatedAt?: string,
   options?: { preCarrierMigration?: boolean },
-): Promise<{
-  id: string;
-  isNew: boolean;
-  updatedAt: string;
-  diverged?: boolean;
-}> {
+): Promise<{ id: string; isNew: boolean; updatedAt: string }> {
   await ensureDataDir();
 
   const existingUuid =
@@ -835,7 +830,6 @@ export async function saveLayout(
     // making the divergence check below read the two copies as identical and
     // overwrite a diverged copy without snapshotting it.
     let overwrittenMtimeMs: number | undefined;
-    let diverged = false;
 
     // Pre-overwrite snapshot: when the client's echoed updatedAt does not
     // match the stored copy, the copies diverged. Capture the stored YAML
@@ -860,7 +854,7 @@ export async function saveLayout(
           try {
             const existingStats = await handle.stat();
             overwrittenMtimeMs = existingStats.mtime.getTime();
-            diverged =
+            const diverged =
               echoedUpdatedAt !== undefined &&
               existingStats.mtime.toISOString() !== echoedUpdatedAt;
             // Read the prior bytes once when either the rolling snapshot
@@ -951,7 +945,7 @@ export async function saveLayout(
         stats = await handle.stat();
         mtime = stats.mtime;
       }
-      return { id: uuid, isNew, updatedAt: mtime.toISOString(), diverged };
+      return { id: uuid, isNew, updatedAt: mtime.toISOString() };
     } finally {
       await handle.close();
     }

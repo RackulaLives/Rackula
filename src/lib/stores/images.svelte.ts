@@ -97,9 +97,11 @@ function createImageStore() {
   }
 
   /** Record that a device type was deleted, so its disk faces are removed. */
-  function markTypeImagesRemoved(slug: string): void {
-    removedTypeFaces.add(`${slug}/front`);
-    removedTypeFaces.add(`${slug}/rear`);
+  function markTypeImagesRemoved(
+    slug: string,
+    faces: readonly ("front" | "rear")[] = ["front", "rear"],
+  ): void {
+    for (const face of faces) removedTypeFaces.add(`${slug}/${face}`);
   }
 
   /** Undo {@link markTypeImagesRemoved} when the type deletion is undone. */
