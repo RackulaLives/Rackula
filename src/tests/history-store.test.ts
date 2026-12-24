@@ -458,6 +458,27 @@ describe("History Store", () => {
       ).toBe(false);
     });
 
+    it("undo and redo dismiss a live undo toast, since its target moved", () => {
+      const store = getHistoryStore();
+      const toastStore = getToastStore();
+      store.execute(createMockCommand("Move B"));
+      store.execute(createMockCommand("Remove A"));
+      toastStore.showUndoToast("Removed A", () => {});
+
+      // Repro: A's removal is undone with Ctrl+Z while its toast is up.
+      // Clicking that toast now would undo "Move B" instead.
+      store.undo();
+      expect(toastStore.toasts.some((t) => t.message === "Removed A")).toBe(
+        false,
+      );
+
+      toastStore.showUndoToast("Removed A", () => {});
+      store.redo();
+      expect(toastStore.toasts.some((t) => t.message === "Removed A")).toBe(
+        false,
+      );
+    });
+
     it("does not dismiss toasts that carry no undo affordance", () => {
       const store = getHistoryStore();
       const toastStore = getToastStore();

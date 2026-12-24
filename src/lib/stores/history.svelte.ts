@@ -131,6 +131,10 @@ export function createHistoryStore() {
       return false;
     }
 
+    // The command an undo toast names is leaving the top of the stack, so its
+    // Undo button would now revert something else (#3735).
+    getToastStore().dismissUndoToasts();
+
     // Pop from undo stack
     const command = undoStack[undoStack.length - 1]!;
     undoStack = undoStack.slice(0, -1);
@@ -152,6 +156,9 @@ export function createHistoryStore() {
     if (redoStack.length === 0) {
       return false;
     }
+
+    // Redo puts a different command on top, so any undo toast is stale.
+    getToastStore().dismissUndoToasts();
 
     // Pop from redo stack
     const command = redoStack[redoStack.length - 1]!;
