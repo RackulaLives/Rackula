@@ -95,8 +95,11 @@ function makeRoutedFetch(opts?: {
     size: number;
   }>;
   failAssetPut?: boolean;
-  /** The YAML PUT reports that another save overtook the echoed base. */
-  diverged?: boolean;
+  /**
+   * The YAML PUT's `diverged` field. Defaults to false; null omits the field,
+   * as a server that predates it does.
+   */
+  diverged?: boolean | null;
   /**
    * Override the status of an asset PUT/DELETE. `yamlSaved` is true once the
    * YAML PUT has been answered, so a test can fail a write in one phase only.
@@ -146,7 +149,9 @@ function makeRoutedFetch(opts?: {
         JSON.stringify({
           id: SERVER_UUID,
           updatedAt: SAVED_REVISION,
-          diverged: opts?.diverged ?? false,
+          ...(opts?.diverged === null
+            ? {}
+            : { diverged: opts?.diverged ?? false }),
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
@@ -863,6 +868,17 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
     // uploads and its YAML PUT. This YAML still wins, so its faces must win too.
     it("re-uploads every face under the new revision when its base was overtaken", async () => {
       const { done, calls } = save({ diverged: true });
+      await done;
+
+      const lastFrontPut = calls.findLastIndex(isFrontPut);
+      expect(lastFrontPut).toBeGreaterThan(calls.findIndex(isYamlPut));
+      expect(calls[lastFrontPut]?.revision).toBe(SAVED_REVISION);
+    });
+
+    // A server without the `diverged` field also lacks the asset revision
+    // guard, so the pre-YAML uploads were unchecked.
+    it("re-uploads every face when the server does not report divergence", async () => {
+      const { done, calls } = save({ diverged: null });
       await done;
 
       const lastFrontPut = calls.findLastIndex(isFrontPut);

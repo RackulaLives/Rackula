@@ -791,7 +791,10 @@ export async function saveLayoutToServer(
   // their upload and the YAML PUT. This YAML won, so every face is uploaded
   // again under its revision.
   if (isServerMode) {
-    const baseOvertaken = lastKnownUpdatedAt === null || result.diverged;
+    // A server without the `diverged` field also predates the asset revision
+    // guard, so the pre-YAML writes went unchecked: treat it as overtaken.
+    const baseOvertaken =
+      lastKnownUpdatedAt === null || result.diverged !== false;
     await reconcileAfterYaml(
       uuid,
       diskFaces,

@@ -171,15 +171,18 @@ assets.put("/:layoutId/:deviceSlug/:face", async (c) => {
   }
 
   try {
-    if (await isStaleRevision(c, layoutId)) {
-      return c.json({ error: STALE_REVISION_ERROR }, 409);
-    }
-
     const data = await c.req.arrayBuffer();
 
     // Verify actual size (Content-Length can be spoofed)
     if (data.byteLength > MAX_SIZE) {
       return c.json({ error: "File too large. Maximum size is 5MB" }, 413);
+    }
+
+    // Checked after the body is read, right before the write, so a save that
+    // lands during a slow upload is still caught. The check and the write are
+    // not one atomic step.
+    if (await isStaleRevision(c, layoutId)) {
+      return c.json({ error: STALE_REVISION_ERROR }, 409);
     }
 
     await c
