@@ -88,7 +88,7 @@
     background: var(--toast-bg);
     border: 1px solid var(--toast-border);
     box-shadow: var(--shadow-md);
-    min-width: 280px;
+    min-width: min(280px, 100%);
     max-width: 420px;
     animation: slideIn 0.2s ease-out;
   }
