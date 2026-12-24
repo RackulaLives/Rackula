@@ -82,10 +82,24 @@ export function createHistoryStore() {
   /**
    * Run fn so that every command it executes becomes one undo step. A nested
    * group joins the outer one. If fn throws, the commands it ran are undone
-   * in reverse and nothing is recorded, so the group is all or nothing.
+   * in reverse and not recorded, so the group is all or nothing, nested too.
    */
   function group<T>(description: string, fn: () => T): T {
-    if (groupBuffer) return fn();
+    if (groupBuffer) {
+      // Nested: join the outer group, but still roll back this group's own
+      // commands if fn throws, so a caller that catches stays all or nothing.
+      const outer = groupBuffer;
+      const mark = outer.length;
+      try {
+        return fn();
+      } catch (error) {
+        outer
+          .splice(mark)
+          .reverse()
+          .forEach((cmd) => cmd.undo());
+        throw error;
+      }
+    }
     const buffer: Command[] = [];
     groupBuffer = buffer;
     try {

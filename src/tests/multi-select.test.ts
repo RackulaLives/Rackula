@@ -291,10 +291,10 @@ describe("multi-select: group move", () => {
     expect(positionOf(rackId, ids[0]!)).toBe(4);
   });
 
-  it("rolls back and keeps the edit state when a later step is refused", () => {
+  it("refuses a group holding a carrier-requiring rail member", () => {
     const { layout, rackId, ids } = setupRack([{ u: 8 }]);
     // A half-width device needs a carrier, so the store refuses to move it on
-    // bare rails even though it fits: preflight passes, the second step fails.
+    // bare rails; preflight refuses the whole group before anything moves.
     layout.addDeviceTypeRaw(
       createTestDeviceType({
         slug: "half-width-1u",

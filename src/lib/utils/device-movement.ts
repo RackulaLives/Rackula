@@ -16,7 +16,7 @@ import {
 } from "./collision";
 import { UNITS_PER_U, heightToInternalUnits } from "./position";
 import { effectiveFace } from "./effective-face";
-import { orientDeviceType } from "./device-width";
+import { orientDeviceType, requiresCarrier } from "./device-width";
 
 /**
  * Result of attempting to find a valid position for device movement
@@ -323,6 +323,8 @@ export function canMoveDevicesBy(
     if (isContainerChild(device)) return false;
     const deviceType = deviceTypes.find((d) => d.slug === device.device_type);
     if (!deviceType) return false;
+    // The store refuses to move carrier-requiring gear on bare rails.
+    if (requiresCarrier(deviceType)) return false;
     return canPlaceDevice(
       others,
       deviceTypes,

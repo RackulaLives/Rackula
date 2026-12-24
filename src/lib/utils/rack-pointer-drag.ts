@@ -20,6 +20,8 @@ import { canMoveDevicesBy } from "$lib/utils/device-movement";
 import { getSelectionStore } from "$lib/stores/selection.svelte";
 import { toHumanUnits } from "$lib/utils/position";
 import { hapticError } from "$lib/utils/haptics";
+import { getUIStore } from "$lib/stores/ui.svelte";
+import { effectiveFace } from "$lib/utils/effective-face";
 import {
   dispatchDropAction,
   type RackEventCallbacks,
@@ -129,6 +131,32 @@ export function attachPointerDragListeners(
     return { ids, targetU, delta: targetU - toHumanUnits(dragged.position) };
   }
 
+  /**
+   * Whether a group can drop on this rack's view at all: same rack, layout
+   * not read-only, and every member visible in the view under the pointer.
+   * A group never changes face, so a drop on the other face's view is refused
+   * rather than moving devices the user cannot see there.
+   */
+  function groupDropAllowed(
+    rack: Rack,
+    sourceRackId: string,
+    ids: string[],
+  ): boolean {
+    if (rack.id !== sourceRackId || getUIStore().readOnly) return false;
+    const view = ctx.getFaceFilter();
+    if (view === undefined || view === "both") return true;
+    const deviceTypes = ctx.getDeviceLibrary();
+    return rack.devices
+      .filter((d) => ids.includes(d.id))
+      .every((d) => {
+        const face = effectiveFace(
+          d,
+          deviceTypes.find((t) => t.slug === d.device_type),
+        );
+        return face === "both" || face === view;
+      });
+  }
+
   function handleDragMove(event: CustomEvent) {
     // Every rack captures the group on the gesture's first event, whether or
     // not the pointer is over it yet.
@@ -162,7 +190,7 @@ export function attachPointerDragListeners(
       // The preview follows the dragged device; its colour reports whether the
       // whole selection fits. A selection never moves to another rack.
       const fits =
-        isInternalMove &&
+        groupDropAllowed(rack, event.detail.rackId, group.ids) &&
         (group.delta === 0 ||
           canMoveDevicesBy(
             rack,
@@ -224,8 +252,12 @@ export function attachPointerDragListeners(
 
     const group = groupDrag(event.detail, svgElement, clientX, clientY);
     if (group !== null) {
+      if (getUIStore().readOnly) {
+        ctx.onDragFinished();
+        return;
+      }
       const moved =
-        sourceRackId === rack.id &&
+        groupDropAllowed(rack, sourceRackId, group.ids) &&
         (group.delta === 0 ||
           ctx.layoutStore.moveDevicesBy(rack.id, group.ids, group.delta));
       if (!moved) {

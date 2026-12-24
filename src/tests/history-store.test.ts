@@ -39,6 +39,27 @@ describe("History Store", () => {
       expect(a.undo).toHaveBeenCalledTimes(1);
       expect(store.canUndo).toBe(false);
     });
+
+    it("a nested group that throws rolls back only its own commands", () => {
+      const store = getHistoryStore();
+      const outer = createMockCommand("Outer");
+      const inner = createMockCommand("Inner");
+      store.group("Outer group", () => {
+        store.execute(outer);
+        try {
+          store.group("Inner group", () => {
+            store.execute(inner);
+            throw new Error("refused");
+          });
+        } catch {
+          // The caller handles the refusal and carries on.
+        }
+      });
+      expect(inner.undo).toHaveBeenCalledTimes(1);
+      expect(outer.undo).not.toHaveBeenCalled();
+      expect(store.historyLength).toBe(1);
+      expect(store.undoDescription).toBe("Undo: Outer");
+    });
   });
 
   describe("execute", () => {
