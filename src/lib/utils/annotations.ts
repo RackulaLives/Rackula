@@ -18,7 +18,10 @@ import { slotsInGridOrder } from "$lib/utils/slot-geometry";
 
 export interface Annotation {
   id: string;
+  /** The device's value, or the first carried device's value */
   value: string;
+  /** Further carried devices with a value, shown as a " +N" suffix */
+  extraCount: number;
   /** SVG y of the label, vertically centred on the device's rows */
   y: number;
   isEmpty: boolean;
@@ -121,19 +124,31 @@ export function buildAnnotations(
         getAnnotationValue(child, deviceTypes.get(child.device_type), field),
       )
       .filter(Boolean);
-    const [firstChild] = childValues;
-    let value = getAnnotationValue(device, deviceType, field);
-    if (firstChild) {
-      value =
-        childValues.length > 1
-          ? `${firstChild} +${childValues.length - 1}`
-          : firstChild;
-    }
+    const value =
+      childValues[0] ?? getAnnotationValue(device, deviceType, field);
     return {
       id: device.id,
       value: value || "—",
+      extraCount: Math.max(0, childValues.length - 1),
       y: getAnnotationY(rack.height, device.position, uHeight),
       isEmpty: !value,
     };
   });
+}
+
+/**
+ * Label text for an annotation. With maxLength the value is truncated so the
+ * " +N" suffix always fits; without it the full label is returned (for the
+ * hover title).
+ */
+export function annotationLabel(
+  annotation: Pick<Annotation, "value" | "extraCount">,
+  maxLength?: number,
+): string {
+  const suffix = annotation.extraCount > 0 ? ` +${annotation.extraCount}` : "";
+  const { value } = annotation;
+  if (maxLength === undefined) return value + suffix;
+  const room = maxLength - suffix.length;
+  const shown = value.length <= room ? value : value.slice(0, room - 1) + "…";
+  return shown + suffix;
 }

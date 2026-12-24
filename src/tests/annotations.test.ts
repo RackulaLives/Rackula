@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { DeviceType } from "$lib/types";
-import { buildAnnotations } from "$lib/utils/annotations";
+import { annotationLabel, buildAnnotations } from "$lib/utils/annotations";
 import {
   createTestRack,
   createTestDevice,
@@ -147,9 +147,9 @@ describe("buildAnnotations for carrier children", () => {
       [...children].reverse().concat(carrier),
     ]) {
       const rack = createTestRack({ height: 10, devices });
-      expect(buildAnnotations(rack, types, "name").map((a) => a.value)).toEqual(
-        ["nas-01 +2"],
-      );
+      expect(buildAnnotations(rack, types, "name")).toEqual([
+        expect.objectContaining({ value: "nas-01", extraCount: 2 }),
+      ]);
     }
   });
 
@@ -160,5 +160,21 @@ describe("buildAnnotations for carrier children", () => {
     expect(annotations).toEqual([
       expect.objectContaining({ value: "10.0.0.7", isEmpty: false }),
     ]);
+  });
+
+  it("keeps the +N suffix when a long first name is truncated", () => {
+    const label = annotationLabel(
+      { value: "very-long-storage-server-name", extraCount: 2 },
+      15,
+    );
+
+    expect(label.endsWith(" +2")).toBe(true);
+    expect(label.length).toBeLessThanOrEqual(15);
+    expect(
+      annotationLabel({
+        value: "very-long-storage-server-name",
+        extraCount: 2,
+      }),
+    ).toBe("very-long-storage-server-name +2");
   });
 });

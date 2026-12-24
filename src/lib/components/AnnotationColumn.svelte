@@ -18,7 +18,7 @@
     RAIL_WIDTH,
     U_HEIGHT_PX,
   } from "$lib/constants/layout";
-  import { buildAnnotations } from "$lib/utils/annotations";
+  import { annotationLabel, buildAnnotations } from "$lib/utils/annotations";
 
   interface Props {
     rack: RackType;
@@ -60,12 +60,6 @@
   const annotations = $derived(
     buildAnnotations(rack, deviceTypes, annotationField, faceFilter),
   );
-
-  // Truncate long values
-  function truncate(value: string, maxLength: number): string {
-    if (value.length <= maxLength) return value;
-    return value.slice(0, maxLength - 1) + "…";
-  }
 </script>
 
 <div class="annotation-column" style="width: {width}px;">
@@ -86,8 +80,8 @@
         dominant-baseline="middle"
         text-anchor="end"
       >
-        <title>{annotation.value}</title>
-        {truncate(annotation.value, truncateLength)}
+        <title>{annotationLabel(annotation)}</title>
+        {annotationLabel(annotation, truncateLength)}
       </text>
     {/each}
   </svg>
