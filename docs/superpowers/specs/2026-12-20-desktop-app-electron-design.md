@@ -74,7 +74,7 @@ The user chose approach 1.
 - Block navigation and new windows to anything outside `rackula://app/`; open external links in the system browser.
 - `app.requestSingleInstanceLock()`: a second launch focuses the existing window. Two instances must never write the same folder.
 - Quitting waits, with a time limit, for API requests that are still running, so a quit cannot cut a layout file short.
-- Page permissions are denied except the clipboard access the web app uses, and the `RunAsNode` and `NODE_OPTIONS` fuses are off, so other software cannot run code under the app's signed identity.
+- Page permissions are denied except the two the web app uses: clipboard write, and file system access for its own Open and Save dialogs, and the `RunAsNode` and `NODE_OPTIONS` fuses are off, so other software cannot run code under the app's signed identity.
 
 ### Storage
 
