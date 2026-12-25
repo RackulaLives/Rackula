@@ -89,7 +89,7 @@ The user chose approach 1.
 
 ### Updates
 
-- electron-updater checks GitHub Releases for the latest non-prerelease. Because the release pipeline only flips a release to latest in `promote-github`, a desktop build cannot auto-update to a version that has not passed the gate.
+- electron-updater checks `RackulaLives/rackula-desktop` for its latest published release. The pipeline publishes there only after `promote-github` succeeds, so an app cannot auto-update to a version that has not passed the release gate.
 - Update flow: download in the background, prompt to restart. No forced updates.
 - Downgrades are not supported (same one-way migration rule as the server).
 
@@ -104,10 +104,11 @@ The user chose approach 1.
 ### Release pipeline
 
 - A new `build-desktop` job in `release.yml`, parallel to `stage-docker` and `stage-lxc`, builds on `macos-latest`, `windows-latest`, and `ubuntu-latest` and runs the packaged-app smoke (below) on each OS against the built artifacts.
-- Only after all three smokes pass does an `attach-desktop` job upload the installers plus `latest*.yml` updater manifests to the release. An untested desktop build never reaches users.
+- Installers are published to a separate public repo, `RackulaLives/rackula-desktop`, not to the main release (user decision: a cleaner release page). It holds releases and a README only: no code, issues disabled, README pointing to the main repo for source, changelog, and bug reports. The app code and version stay in this repo.
+- A `publish-desktop` job runs after all three smokes pass and after `promote-github` succeeds. It creates the release as a draft, uploads the installers, blockmaps, and `latest*.yml` updater manifests, then publishes it, so the updater never sees a half-uploaded release. An untested or unapproved desktop build never reaches users.
 - Desktop does not block the release (user decision). `promote-gate` keeps needing only `gate-docker` and `gate-lxc`. An Apple notarisation outage or a flaky desktop smoke never holds up count.racku.la, Docker, or LXC.
-- If desktop fails, the release goes out without desktop files: installed apps quietly stay on the previous version (see updater rule below), and the desktop jobs can be re-run on the tag via `workflow_dispatch` to attach them later. README download links point at the Releases page, not a specific asset, so a release briefly missing installers is not a broken link.
-- Attaching to the release must happen before or independently of `promote-github` flipping it to latest; the builder picks the wiring, as long as desktop failure never fails or skips `promote-github`.
+- If desktop fails, nothing is published to `rackula-desktop`: its latest release stays the previous good one, so downloads and update checks keep working. Re-running the failed jobs of that release run publishes it later. `notify-failure` includes the desktop jobs, so a failure still opens a CI Alert issue.
+- The default `GITHUB_TOKEN` cannot write to another repo, so `publish-desktop` uses a `DESKTOP_RELEASES_TOKEN` secret: a fine-grained token limited to `rackula-desktop` with Contents read and write.
 - Desktop version comes from the tag (`v26.12.3` gives `26.12.3`). Note: CalVer `YY.M.MICRO` is valid semver for electron-updater comparisons.
 - Secrets: `CSC_LINK`, `CSC_KEY_PASSWORD` (Developer ID cert), `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
 - PR CI (Claude's call): a path-filtered job in the PR workflow builds the desktop app and runs the packaged-app smoke on Linux only when `desktop/**`, `api/**`, or the root build inputs change, so a Node-incompatible API change fails at PR time, not at tag time. All three OSes run only at release.
@@ -115,7 +116,7 @@ The user chose approach 1.
 
 ### Rolling back a bad desktop release
 
-`rollback-prod.yml` only moves the Cloudflare Worker version; it never touches the GitHub release, so a bad desktop build stays "latest" for electron-updater. Procedure (Claude's call, a runbook section in `docs/deployment/RELEASE-PIPELINE.md`, no new workflow): mark the bad release as prerelease and mark the previous release `--latest`, so new installs and not-yet-updated apps get the good build; apps that already updated stay on the bad build until a fix release ships, because downgrades are not supported.
+`rollback-prod.yml` only moves the Cloudflare Worker version; it never touches desktop releases. Procedure (Claude's call, a runbook section in `docs/deployment/RELEASE-PIPELINE.md`, no new workflow): in `rackula-desktop`, mark the bad release as prerelease and mark the previous release `--latest`, so new installs and not-yet-updated apps get the good build; apps that already updated stay on the bad build until a fix release ships, because downgrades are not supported. The web release is unaffected.
 
 ### Testing
 

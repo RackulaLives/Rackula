@@ -4,7 +4,7 @@
 
 **Goal:** A signed (macOS) installable Rackula desktop app that runs the existing API in-process over a private `rackula://` scheme and saves layouts to a normal folder.
 
-**Architecture:** A new `desktop/` npm package. Electron's main process awaits `createApp()` from `api/src/app.ts` (filesystem driver, auth `none`) and serves both the SPA build and `/api` through `protocol.handle("rackula", ...)`; nothing listens on a TCP port. esbuild bundles main plus API into one file using the same stubs the Worker build uses. electron-builder packages and publishes to GitHub Releases; electron-updater reads the latest non-prerelease.
+**Architecture:** A new `desktop/` npm package. Electron's main process awaits `createApp()` from `api/src/app.ts` (filesystem driver, auth `none`) and serves both the SPA build and `/api` through `protocol.handle("rackula", ...)`; nothing listens on a TCP port. esbuild bundles main plus API into one file using the same stubs the Worker build uses. electron-builder packages the app; the release pipeline publishes installers to a releases-only repo, `RackulaLives/rackula-desktop`, which electron-updater reads.
 
 **Tech Stack:** Electron (latest stable at implementation time), electron-builder, electron-updater, esbuild, Vitest (Node), Playwright `_electron`, TypeScript strict.
 
@@ -20,12 +20,12 @@
 - Desktop `config.js`: `window.__RACKULA_CONFIG__ = { storage: "server", shareBaseUrl: "https://count.racku.la/" };`
 - Bundle aliases (copy of `api/wrangler.jsonc` `alias`, minus the filesystem driver): `@node-rs/argon2` -> `api/src/worker/argon2-stub.ts`, `pino` -> `api/src/worker/pino-stub.ts`, `hono/bun` -> `api/src/worker/hono-bun-stub.ts`. `hono/bun` is mandatory: it runs `var { write } = Bun;` at module eval and throws on Node.
 - CSP on scheme responses equals the CSP in `deploy/security-headers.conf` byte for byte.
-- Artifacts: macOS universal `.dmg` + `.zip` (hardened runtime, notarised); Windows NSIS, unsigned; Linux AppImage + `.deb`. Publish provider: GitHub, `RackulaLives/Rackula`.
+- Artifacts: macOS universal `.dmg` + `.zip` (hardened runtime, notarised); Windows NSIS, unsigned; Linux AppImage + `.deb`. Publish provider: GitHub, `RackulaLives/rackula-desktop` (releases only, no code). Nothing desktop is attached to releases in `RackulaLives/Rackula`.
 - Desktop version = tag without `v` (CalVer `YY.M.MICRO`).
 - Desktop failure never blocks `promote-gate`, `promote-prod`, or `promote-github`.
 - Package manager: `desktop/` is its own npm package with its own `package-lock.json`. Do not touch the root/`api` npm/Bun split.
 - Writing style for README/docs: no em or en dashes, no smart quotes, no emoji, no bold in list items. Markdown is never hard-wrapped.
-- Every commit: `git commit -s`, message `type: description`, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Use `/usr/bin/git`, one command per call. Format with the main checkout's prettier before committing: `/Users/gvns/code/projects/Rackula/Rackula/node_modules/.bin/prettier --write <files>`.
+- Every commit: `git commit -s`, message `type: description`, ending with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. Use `/usr/bin/git`, one command per call. Format with the main checkout's prettier before committing: `/Users/gvns/code/projects/Rackula/Rackula/node_modules/.bin/prettier --write <files>`.
 
 ## Review Focus
 
@@ -164,7 +164,7 @@
 
 - [ ] **Step 1: Write the smoke test** `desktop/e2e/smoke.spec.ts`, `"saves a layout to disk and reloads it after restart"`: create a temp data folder; `_electron.launch({ executablePath, env: { ...process.env, RACKULA_DESKTOP_DATA_DIR: tmp } })`; create a rack and save, reusing the rack-creation steps from the existing helpers in `e2e/`; expect a `.rackula.yaml` file under `tmp`; close; relaunch with the same env; expect the rack name to be visible.
 - [ ] **Step 2: Implement `build.mjs`**: esbuild `src/main.ts` to `dist/main.mjs` (`platform: "node"`, `format: "esm"`, `bundle: true`, `external: ["electron"]`, the three aliases); copy `../dist` to `app/spa`; overwrite `app/spa/config.js` with the Global Constraints contents. Fail if `../dist/index.html` is missing.
-- [ ] **Step 3: Write `electron-builder.yml`**: `appId: la.racku.desktop`, `productName: Rackula`, `files: [dist/**, app/**, package.json]`; `mac`: target `dmg` and `zip`, arch `universal`, `hardenedRuntime: true`, entitlements, `notarize: true`; `win`: target `nsis`; `linux`: targets `AppImage` and `deb`, category `Development`; `publish: { provider: github, owner: RackulaLives, repo: Rackula }`.
+- [ ] **Step 3: Write `electron-builder.yml`**: `appId: la.racku.desktop`, `productName: Rackula`, `files: [dist/**, app/**, package.json]`; `mac`: target `dmg` and `zip`, arch `universal`, `hardenedRuntime: true`, entitlements, `notarize: true`; `win`: target `nsis`; `linux`: targets `AppImage` and `deb`, category `Development`; `publish: { provider: github, owner: RackulaLives, repo: rackula-desktop }`.
 - [ ] **Step 4: Run** `npm run build` at the root, then `cd desktop && npm run build && npx electron-builder --dir && npm run e2e`. Expected: smoke PASSES locally (macOS unsigned `--dir` build is fine locally).
 - [ ] **Step 5: Commit** `feat(desktop): packaging and packaged-app smoke (#3652)`.
 
@@ -173,17 +173,19 @@
 **Files:**
 
 - Modify: `.github/workflows/test.yml` (new `desktop` job)
-- Modify: `.github/workflows/release.yml` (new `build-desktop`, `attach-desktop` jobs; `workflow_dispatch` input to re-run desktop on an existing tag)
+- Modify: `.github/workflows/release.yml` (new `build-desktop` and `publish-desktop` jobs; both added to `notify-failure.needs`)
 - Modify: `README.md` (Desktop app section), `docs/deployment/SELF-HOSTING.md` (short pointer), `docs/deployment/RELEASE-PIPELINE.md` (desktop jobs + rollback runbook)
 
 - [ ] **Step 1: `test.yml` `desktop` job**: `needs: [changes, detect]`, same fail-open `if` as the `api` job plus a path check that the PR touches `desktop/**`, `api/**`, `src/**`, `static/**`, `package.json`, `package-lock.json`, or `vite.config.ts`. Ubuntu, Node 22, Bun 1 (for `api` install). Steps: root `npm ci && npm run build`; `cd api && bun install --frozen-lockfile`; `cd desktop && npm ci && npx vitest run && npm run build && npx electron-builder --linux dir`; `xvfb-run npm run e2e`. Not a required check.
 - [ ] **Step 2: `release.yml` `build-desktop`**: matrix `macos-latest`, `windows-latest`, `ubuntu-latest`; `needs: [validate]`; sets desktop version from the tag (`npm version --no-git-tag-version`), builds, runs `electron-builder --publish never`, runs the smoke (`xvfb-run` on Linux), uploads `desktop/release/*` (installers, `latest*.yml`, blockmaps) as workflow artifacts. macOS env: `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` from secrets. Leave a commented slot for Windows signing.
-- [ ] **Step 3: `release.yml` `attach-desktop`**: `needs: [build-desktop, stage-release]`, runs only when all matrix legs succeeded, downloads artifacts and runs `gh release upload "$TAG" ... --clobber`. Do not add either job to `promote-gate`, `promote-prod`, or `promote-github` `needs`. Add a `workflow_dispatch` path (input `desktop_only_tag`) that runs only `build-desktop` and `attach-desktop` for an existing tag.
-- [ ] **Step 4: Verify** with `actionlint` if available, else `npx --yes @action-validator/cli` on both files, and confirm `promote-gate.needs` is unchanged with `grep -n "needs:" .github/workflows/release.yml`.
-- [ ] **Step 5: Docs**: README "Desktop app" section (download from the Releases page link, not a specific asset; Windows SmartScreen note; data folder location and how to change it; warning that `~/Documents` may be synced by OneDrive or iCloud and that one program should write a folder at a time; folders are interchangeable with a self-hosted `/data`). RELEASE-PIPELINE.md: desktop jobs are non-blocking; re-run via `desktop_only_tag`; rollback runbook: `gh release edit <bad> --prerelease` then `gh release edit <previous> --latest`, apps already on the bad version wait for a fix release. Required secrets list.
+- [ ] **Step 3: `release.yml` `publish-desktop`**: `needs: [validate, build-desktop, promote-github]` with no `if`, so a failed smoke, a rejected gate, or `gate_override` skips it. `GH_TOKEN` is `secrets.DESKTOP_RELEASES_TOKEN`, `GH_REPO` is `RackulaLives/rackula-desktop`. Download the workflow artifacts; create release `$TAG` with `--draft` if it does not exist (notes: one line linking to the same tag's release in `RackulaLives/Rackula`); `gh release upload "$TAG" ... --clobber`; then `gh release edit "$TAG" --draft=false --latest`. Pass `--latest=false` instead when the repo's current latest release has a higher version, so re-running an old tag never demotes a newer one. Add `build-desktop` and `publish-desktop` to `notify-failure.needs`. Do not add either to the `needs` of any gate or promote job. No new `workflow_dispatch` input: a desktop failure is retried with `gh run rerun <run-id> --failed`.
+- [ ] **Step 4: Verify** with `actionlint` if available, else `npx --yes @action-validator/cli` on both files, and confirm with `grep -n "needs:" .github/workflows/release.yml` that no gate or promote job needs a desktop job.
+- [ ] **Step 5: Docs**: README "Desktop app" section (download link `https://github.com/RackulaLives/rackula-desktop/releases`; Windows SmartScreen note; data folder location and how to change it; warning that `~/Documents` may be synced by OneDrive or iCloud and that one program should write a folder at a time; folders are interchangeable with a self-hosted `/data`). RELEASE-PIPELINE.md: desktop jobs are non-blocking and publish to `rackula-desktop` after `promote-github`; retry with `gh run rerun <run-id> --failed`; rollback runbook: `gh release edit <bad> --prerelease --repo RackulaLives/rackula-desktop` then `gh release edit <previous> --latest --repo RackulaLives/rackula-desktop`, apps already on the bad version wait for a fix release. Required secrets list, including `DESKTOP_RELEASES_TOKEN` and its expiry.
 - [ ] **Step 6: Commit** `ci(desktop): PR smoke and non-blocking release jobs (#3652)` and `docs(desktop): install, data folder, release runbook (#3652)`.
 
 ## Handoff notes for the user
 
-- Add the five macOS secrets to the repo (or the release environment) before the first tagged release: `CSC_LINK` (base64 Developer ID Application `.p12`), `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
+- Create the public repo `RackulaLives/rackula-desktop` with a README (it needs one commit before a release can be tagged) and issues disabled. Do this before merging Task 6, so the README download link resolves.
+- Create a fine-grained token limited to that repo (Contents: read and write) and save it here as `DESKTOP_RELEASES_TOKEN`. When it expires, `publish-desktop` fails and opens a CI Alert issue; the web release is unaffected.
+- Add the five macOS secrets to the repo before the first tagged release: `CSC_LINK` (base64 Developer ID Application `.p12`), `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
 - Fork PRs cannot read these secrets; the PR smoke job does not need them.
