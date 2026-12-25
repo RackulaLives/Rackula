@@ -13,6 +13,14 @@ files:
   - app/**
   - package.json
   - "!node_modules/**"
+# Other software must not run code as Rackula through these variables.
+# Playwright needs the inspect arguments, so that fuse stays on.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  # Changing fuses breaks the ad-hoc signature, and Apple silicon refuses to
+  # start such an app. Renew it for builds that are not signed afterwards.
+  resetAdHocDarwinSignature: true
 mac:
   target:
     - target: dmg
