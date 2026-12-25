@@ -73,12 +73,14 @@ The user chose approach 1.
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`. No preload unless a feature below needs one, and then only a minimal, typed bridge.
 - Block navigation and new windows to anything outside `rackula://app/`; open external links in the system browser.
 - `app.requestSingleInstanceLock()`: a second launch focuses the existing window. Two instances must never write the same folder.
+- Quitting waits, with a time limit, for API requests that are still running, so a quit cannot cut a layout file short.
+- Page permissions are denied except the clipboard access the web app uses, and the `RunAsNode` and `NODE_OPTIONS` fuses are off, so other software cannot run code under the app's signed identity.
 
 ### Storage
 
-- Data folder default: `~/Documents/Rackula` (platform documents path via `app.getPath("documents")`). Created on first run.
+- Data folder default: `~/Documents/Rackula` (platform documents path via `app.getPath("documents")`). Created on first run only. If a folder the app has used before is missing, it says so and offers the folder picker, because recreating it empty would make a moved folder or a disconnected drive look like lost layouts (Claude's call).
 - Data folder is changeable from an app menu item ("Change Data Folder...") using a native folder dialog. The choice persists in a small settings file under `app.getPath("userData")`. Changing it points the API at the new `DATA_DIR` (read per call, `api/src/storage/filesystem.ts:30`) and reloads the window.
-- The SPA keeps one global working copy in localStorage (`Rackula:autosave`, `src/lib/storage/working-copy.ts`). It must never carry one folder's layout into another. If a save is pending or in flight, the menu action refuses with a native dialog asking the user to save first. Otherwise the working copy is set aside for the old folder and the new folder starts with its own, so nothing is carried across and nothing is deleted: a layout whose save failed comes back when the user returns to that folder (Claude's call).
+- The SPA keeps one global working copy in localStorage (`Rackula:autosave`, `src/lib/storage/working-copy.ts`). It must never carry one folder's layout into another. If a save is pending, in flight, or failing, a native dialog warns the user and offers "Stay" (default) or "Change anyway"; refusing outright would trap a user whose folder has become read-only. When the switch goes ahead, the working copy is set aside for the old folder and the new folder starts with its own, so nothing is carried across and nothing is deleted: a layout whose save failed comes back when the user returns to that folder (Claude's call).
 - On-disk format is exactly the server's: per-layout folders, YAML, `assets/{deviceId}/{face}.{ext}`, snapshots. A folder copied from a self-hosted `/data` opens in the app, and the reverse.
 - The server's per-asset size, per-layout asset count, and 1 MB YAML cap apply unchanged. The layout count limit is raised: the desktop sets `RACKULA_MAX_LAYOUTS=10000` (the parser's maximum, `api/src/security/config.ts:484-492`), since 100 is a shared-server guard and a desktop user owns their disk (Claude's call).
 - One writer per folder. The single-instance lock covers two copies of the app; a second writer (cloud sync client, a server sharing the folder over a NAS, another machine) is out of scope. The README warns that `~/Documents` may be cloud-synced (OneDrive Known Folder Move, iCloud Desktop and Documents) and that sync conflict copies can confuse the layout scan (Claude's call).
@@ -123,7 +125,7 @@ The user chose approach 1.
 Worth testing (per the TDD protocol):
 
 - Scheme routing: `/api/*` reaches Hono, SPA paths fall back to `index.html`, paths outside the bundle are refused (no path traversal out of the SPA directory).
-- Data folder change: the API reads the new folder; layouts from the old folder are not shown; a pending save blocks the switch; a set-aside working copy returns with its folder.
+- Data folder change: the API reads the new folder; layouts from the old folder are not shown; a pending save warns before the switch; a set-aside working copy returns with its folder.
 - Share links use `shareBaseUrl` when set and the current origin otherwise.
 - Packaged-app smoke via Playwright's Electron support, run on all three OSes in CI: launch, create a layout, save, assert the YAML exists in the data folder, relaunch, assert it loads.
 
