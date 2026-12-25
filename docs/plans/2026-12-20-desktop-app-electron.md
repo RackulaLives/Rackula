@@ -29,7 +29,7 @@
 
 ## Review Focus
 
-1. Path traversal through the scheme, including encoded forms (`/%2e%2e/`, `/..%2f`): must return 404 and never read outside the SPA directory. Test in Task 3.
+1. Path traversal through the scheme, including encoded forms (`/%2e%2e/`, `/..%2f`, `/..%5c`): must never read outside the SPA directory. Test in Task 3.
 2. PUT/POST bodies through the scheme handler must reach the API intact. Test in Task 3.
 3. Corrupt or missing `settings.json`: app falls back to the default folder, never crashes. Test in Task 4.
 4. Data folder unusable (path is a file, or not writable): a clear error, not a blank window. Test in Task 2.
@@ -110,7 +110,8 @@
   - `"serves SPA files with CSP"`: GET `/assets/app.js`; status 200, body matches, `Content-Security-Policy` equals `DESKTOP_CSP`.
   - `"falls back to index.html for app routes"`: GET `/some/route`; body is `index.html` contents.
   - `"404s a missing asset"`: GET `/assets/missing.js`; status 404.
-  - `"refuses traversal"`: for each of `/../secret`, `/%2e%2e/secret`, `/..%2fsecret`, `/assets/%2e%2e/%2e%2e/secret`, with a `secret` file placed in the parent of `spaDir`; status 404 and body does not contain the secret.
+  - `"refuses traversal"`: with a `secret` file in the parent of `spaDir`, `/..%2fsecret` and `/..%5csecret` return 404 and never contain the secret.
+  - `"collapsed dot segments stay inside the web folder"`: `/../secret`, `/%2e%2e/secret`, and `/assets/%2e%2e/%2e%2e/secret` reach the handler as `/secret` (URL parsing removes the dot segments), so each returns exactly the `index.html` contents.
   - `"DESKTOP_CSP matches the web CSP"`: read `deploy/security-headers.conf`, extract the `Content-Security-Policy` value; equals `DESKTOP_CSP`.
 - [ ] **Step 2: Run** `cd desktop && npx vitest run src/scheme-handler.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** per Interfaces. Use `path.resolve` plus a `startsWith(spaDir + path.sep)` check after `decodeURIComponent`.
