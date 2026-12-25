@@ -251,14 +251,15 @@ function buildMenu(changeDataFolder: () => void): Menu {
           label: "Reload",
           accelerator: "CmdOrCtrl+R",
           click: () => {
-            if (!busy) win?.webContents.reload();
+            if (!busy && !win?.isDestroyed()) win?.webContents.reload();
           },
         },
         {
           label: "Force Reload",
           accelerator: "Shift+CmdOrCtrl+R",
           click: () => {
-            if (!busy) win?.webContents.reloadIgnoringCache();
+            if (!busy && !win?.isDestroyed())
+              win?.webContents.reloadIgnoringCache();
           },
         },
         { role: "toggleDevTools" },
