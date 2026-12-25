@@ -25,6 +25,7 @@ import type { CellDirection } from "$lib/utils/collision";
 import { findDeviceType } from "$lib/utils/device-lookup";
 import { orientDeviceType } from "$lib/utils/device-width";
 import { toHumanUnits } from "$lib/utils/position";
+import { effectiveFace } from "$lib/utils/effective-face";
 import type { DeviceFace, DeviceType, Rack } from "$lib/types";
 
 /**
@@ -135,9 +136,93 @@ function moveSelectedChildSideways(direction: "left" | "right"): void {
   moveChildCell(target.rackId, target.deviceIndex, direction);
 }
 
+/**
+ * Ctrl/Cmd+click on a device (#3735): add it to the device selection, or
+ * remove it when already selected. Only rack-level devices of one rack and one
+ * view can share a selection, so a container child, or a device that cannot
+ * join the current selection, becomes a new single selection instead.
+ */
+export function toggleDeviceSelection(
+  rackId: string,
+  deviceId: string,
+  face: "front" | "rear",
+): void {
+  const selectionStore = getSelectionStore();
+  const layoutStore = getLayoutStore();
+
+  const rack = layoutStore.getRackById(rackId);
+  const device = rack?.devices.find((d) => d.id === deviceId);
+  if (!rack || !device) return;
+
+  const selected = rack.devices.filter((d) =>
+    selectionStore.selectedDeviceIds.includes(d.id),
+  );
+  const canJoin =
+    selectionStore.selectedType === "device" &&
+    selectionStore.selectedRackId === rackId &&
+    !isContainerChild(device) &&
+    selected.every((d) => !isContainerChild(d)) &&
+    // Every selected device must be visible in the clicked view. Checked
+    // against live faces, since a flip can move a selected device to the
+    // other face after it was selected.
+    selected.every((d) => {
+      const f = effectiveFace(
+        d,
+        findDeviceType(d.device_type, layoutStore.device_types),
+      );
+      return f === "both" || f === face;
+    });
+
+  if (canJoin) {
+    selectionStore.toggleDevice(rackId, deviceId, face);
+  } else {
+    selectionStore.selectDevice(rackId, deviceId, face);
+  }
+}
+
+/**
+ * Whether a drag of this device should move the whole multi-selection: true
+ * when 2+ devices are selected in this rack and the device is one of them.
+ */
+export function isInMultiSelection(rackId: string, deviceId: string): boolean {
+  const selectionStore = getSelectionStore();
+  return (
+    selectionStore.isMultiDeviceSelected &&
+    selectionStore.selectedRackId === rackId &&
+    selectionStore.selectedDeviceIds.includes(deviceId)
+  );
+}
+
+/** Move every selected device 1U up or down, all or nothing (#3735). */
+function moveSelectedDevices(direction: 1 | -1): void {
+  const selectionStore = getSelectionStore();
+  const layoutStore = getLayoutStore();
+  const placementStore = getPlacementStore();
+  const rackId = selectionStore.selectedRackId;
+  if (rackId === null) return;
+
+  const ids = selectionStore.selectedDeviceIds;
+  if (layoutStore.moveDevicesBy(rackId, ids, direction)) {
+    placementStore.announcePosition(
+      `Moved ${ids.length} devices ${direction === 1 ? "up" : "down"}`,
+    );
+  } else {
+    placementStore.announcePosition(
+      direction === 1
+        ? "Cannot move up, the selected devices are blocked"
+        : "Cannot move down, the selected devices are blocked",
+    );
+  }
+}
+
 function _moveSelectedDevice(direction: 1 | -1): void {
   const selectionStore = getSelectionStore();
   const layoutStore = getLayoutStore();
+
+  if (selectionStore.isMultiDeviceSelected) {
+    moveSelectedDevices(direction);
+    return;
+  }
 
   if (!selectionStore.isDeviceSelected) return;
   if (

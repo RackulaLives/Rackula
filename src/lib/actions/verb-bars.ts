@@ -14,6 +14,7 @@
 
 import {
   getActionById,
+  isMultiDeviceContext,
   resolveActionLabel,
   type ActionDefinition,
   type ActionEnabledContext,
@@ -29,6 +30,12 @@ export const DEVICE_VERB_IDS: ActionId[] = [
   "duplicate-selection",
   "delete-selection",
 ];
+
+/**
+ * Verb ids shown when 2+ devices are selected (#3735). Group move is drag and
+ * arrow keys only, so delete is the one verb.
+ */
+export const MULTI_DEVICE_VERB_IDS: ActionId[] = ["delete-selection"];
 
 /** Ordered verb ids shown when a rack is selected. */
 export const RACK_VERB_IDS: ActionId[] = [
@@ -48,7 +55,9 @@ export function getVerbsForSelection(
 ): ActionDefinition[] {
   let ids: ActionId[];
 
-  if (ctx.isDeviceSelected) {
+  if (isMultiDeviceContext(ctx)) {
+    ids = MULTI_DEVICE_VERB_IDS;
+  } else if (ctx.isDeviceSelected) {
     ids = DEVICE_VERB_IDS;
   } else if (ctx.isRackSelected) {
     ids = RACK_VERB_IDS;
@@ -86,7 +95,9 @@ export function getSelectionVerbsWithState(
 ): SelectionVerbItem[] {
   let ids: ActionId[];
 
-  if (ctx.isDeviceSelected) {
+  if (isMultiDeviceContext(ctx)) {
+    ids = MULTI_DEVICE_VERB_IDS;
+  } else if (ctx.isDeviceSelected) {
     ids = DEVICE_VERB_IDS;
   } else if (ctx.isRackSelected) {
     ids = RACK_VERB_IDS;

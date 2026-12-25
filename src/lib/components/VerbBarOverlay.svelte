@@ -83,7 +83,14 @@
     mode: getStorageMode(),
     canMoveDeviceSlot: canMoveSelectedDeviceSlot(),
     readOnly: ui.readOnly,
+    selectedDeviceCount: selection.selectedDeviceIds.length,
   });
+
+  const multiCaption = $derived(
+    selection.isMultiDeviceSelected
+      ? `${selection.selectedDeviceIds.length} devices selected`
+      : undefined,
+  );
 
   // Reorder and bay availability for the selected row slot. A rack or a bayed
   // group carries the target rack id (a group's active member); a device
@@ -168,7 +175,11 @@
   });
 
   const ariaLabel = $derived(
-    selection.isDeviceSelected ? "Device actions" : "Rack actions",
+    multiCaption
+      ? `Actions for ${multiCaption}`
+      : selection.isDeviceSelected
+        ? "Device actions"
+        : "Rack actions",
   );
 
   let barEl = $state<HTMLDivElement | null>(null);
@@ -225,7 +236,9 @@
       deviceId: selection.selectedDeviceId,
       deviceFace: selection.selectedDeviceFace,
       rackId: selection.selectedRackId,
-      isDeviceSelected: selection.isDeviceSelected,
+      // A multi-selection anchors to its most recently added device.
+      isDeviceSelected:
+        selection.isDeviceSelected || selection.isMultiDeviceSelected,
       isRackOrGroupSelected: isRackOrGroup,
     }),
   );
@@ -343,6 +356,7 @@
       {ariaLabel}
       ondispatch={dispatch}
       interacting={canvas.isInteracting}
+      caption={multiCaption}
     />
   </div>
 {/if}

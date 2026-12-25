@@ -23,6 +23,8 @@
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { getLayoutStore } from "$lib/stores/layout.svelte";
   import { getSelectionStore } from "$lib/stores/selection.svelte";
+  import { getUIStore } from "$lib/stores/ui.svelte";
+  import { handleDelete } from "$lib/utils/dialog-actions";
   import type { SidePanelTab } from "$lib/stores/ui.svelte";
   import type { SelectedDeviceInfo } from "$lib/types";
 
@@ -56,6 +58,7 @@
 
   const layoutStore = getLayoutStore();
   const selectionStore = getSelectionStore();
+  const uiStore = getUIStore();
 
   // The rack the current selection refers to, resolved from the selection store
   // rather than the active rack. Selecting a rack via any entry point (canvas
@@ -126,6 +129,9 @@
   // neutral "Edit" heading shows only when the layout has no racks at all (#2739).
   const editHeadingLabel = $derived.by(() => {
     if (selectedDeviceInfo) return null;
+    if (selectionStore.isMultiDeviceSelected) {
+      return `${selectionStore.selectedDeviceIds.length} devices selected`;
+    }
     if (rackModeRack) return selectedGroup ? "Bayed Rack" : "Rack";
     return "Edit";
   });
@@ -234,6 +240,19 @@
           ondeletetype={handleDeleteDeviceType}
         />
       </div>
+    {:else if selectionStore.isMultiDeviceSelected}
+      <!-- A multi-selection (#3735) has no per-device fields: group move is
+           drag and arrow keys, and removal is the one panel action. -->
+      {#if !uiStore.readOnly}
+        <button
+          type="button"
+          class="btn-remove-selection"
+          onclick={handleDelete}
+          data-testid="side-panel-remove-selection"
+        >
+          Remove {selectionStore.selectedDeviceIds.length} devices
+        </button>
+      {/if}
     {:else if rackModeRack}
       <EditPanelRack selectedRack={rackModeRack} {selectedGroup} />
     {:else}
@@ -263,6 +282,27 @@
 />
 
 <style>
+  /* Matches EditPanelActions' ghost-danger Remove from Rack button. */
+  .btn-remove-selection {
+    align-self: flex-start;
+    min-height: var(--touch-target-min);
+    padding: var(--space-1-5) var(--space-3);
+    background: transparent;
+    border: 1px solid var(--colour-error);
+    border-radius: var(--radius-sm);
+    color: var(--colour-error);
+    font-size: var(--font-size-sm);
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      background-color var(--duration-fast),
+      color var(--duration-fast);
+  }
+
+  .btn-remove-selection:hover {
+    background: var(--colour-error-bg);
+  }
+
   :global(.side-panel-tabs) {
     display: flex;
     flex-direction: column;

@@ -12,6 +12,56 @@ describe("History Store", () => {
     resetHistoryStore();
   });
 
+  describe("group", () => {
+    it("records the commands it runs as one undo step", () => {
+      const store = getHistoryStore();
+      const a = createMockCommand("A");
+      const b = createMockCommand("B");
+      store.group("Both", () => {
+        store.execute(a);
+        store.execute(b);
+      });
+      expect(store.historyLength).toBe(1);
+      store.undo();
+      expect(b.undo).toHaveBeenCalledTimes(1);
+      expect(a.undo).toHaveBeenCalledTimes(1);
+    });
+
+    it("undoes what it ran and records nothing when fn throws", () => {
+      const store = getHistoryStore();
+      const a = createMockCommand("A");
+      expect(() =>
+        store.group("Fails", () => {
+          store.execute(a);
+          throw new Error("refused");
+        }),
+      ).toThrow("refused");
+      expect(a.undo).toHaveBeenCalledTimes(1);
+      expect(store.canUndo).toBe(false);
+    });
+
+    it("a nested group that throws rolls back only its own commands", () => {
+      const store = getHistoryStore();
+      const outer = createMockCommand("Outer");
+      const inner = createMockCommand("Inner");
+      store.group("Outer group", () => {
+        store.execute(outer);
+        try {
+          store.group("Inner group", () => {
+            store.execute(inner);
+            throw new Error("refused");
+          });
+        } catch {
+          // The caller handles the refusal and carries on.
+        }
+      });
+      expect(inner.undo).toHaveBeenCalledTimes(1);
+      expect(outer.undo).not.toHaveBeenCalled();
+      expect(store.historyLength).toBe(1);
+      expect(store.undoDescription).toBe("Undo: Outer");
+    });
+  });
+
   describe("execute", () => {
     it("adds command to undoStack", () => {
       const store = getHistoryStore();
@@ -406,6 +456,27 @@ describe("History Store", () => {
       expect(
         toastStore.toasts.some((t) => t.message === "Deleted 3 device types"),
       ).toBe(false);
+    });
+
+    it("undo and redo dismiss a live undo toast, since its target moved", () => {
+      const store = getHistoryStore();
+      const toastStore = getToastStore();
+      store.execute(createMockCommand("Move B"));
+      store.execute(createMockCommand("Remove A"));
+      toastStore.showUndoToast("Removed A", () => {});
+
+      // Repro: A's removal is undone with Ctrl+Z while its toast is up.
+      // Clicking that toast now would undo "Move B" instead.
+      store.undo();
+      expect(toastStore.toasts.some((t) => t.message === "Removed A")).toBe(
+        false,
+      );
+
+      toastStore.showUndoToast("Removed A", () => {});
+      store.redo();
+      expect(toastStore.toasts.some((t) => t.message === "Removed A")).toBe(
+        false,
+      );
     });
 
     it("does not dismiss toasts that carry no undo affordance", () => {

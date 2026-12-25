@@ -405,9 +405,11 @@ export function moveDeviceRecorded(
       );
     }
     const batchCommand = createBatchCommand(`Move ${deviceName}`, commands);
-    history.execute(batchCommand);
+    // Pinned to this rack so undo/redo after selecting another rack still
+    // move the device here.
+    history.execute(createInRackCommand(rackId, batchCommand, adapter));
   } else {
-    history.execute(moveCommand);
+    history.execute(createInRackCommand(rackId, moveCommand, adapter));
   }
   ctx.markDirty();
 

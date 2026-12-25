@@ -21,7 +21,11 @@ type SelectedDeviceFace = Exclude<DeviceFace, "both">;
 let selectedType = $state<SelectionType>(null);
 let selectedRackId = $state<string | null>(null);
 let selectedGroupId = $state<string | null>(null);
-let selectedDeviceId = $state<string | null>(null);
+// Every selected device, in selection order (#3735). A multi-selection holds
+// rack-level devices of one rack and one face; selectedDeviceId is the most
+// recently added one, so view-relative UI keeps a single anchor.
+let selectedDeviceIds = $state<string[]>([]);
+const selectedDeviceId = $derived(selectedDeviceIds.at(-1) ?? null);
 // The view a device was selected in (front or rear). A full-depth device
 // renders in both views under one UUID, so callers that position UI against the
 // selected element (the floating verb bar, #2646) need to know which copy was
@@ -32,7 +36,14 @@ let selectedDeviceFace = $state<SelectedDeviceFace | null>(null);
 const hasSelection = $derived(selectedType !== null);
 const isRackSelected = $derived(selectedType === "rack");
 const isGroupSelected = $derived(selectedType === "group");
-const isDeviceSelected = $derived(selectedType === "device");
+// A single selected device. Single-device verbs and the per-device editor key
+// off this, so they switch off on their own while 2+ devices are selected.
+const isDeviceSelected = $derived(
+  selectedType === "device" && selectedDeviceIds.length === 1,
+);
+const isMultiDeviceSelected = $derived(
+  selectedType === "device" && selectedDeviceIds.length > 1,
+);
 
 /**
  * Reset the store to initial state (primarily for testing)
@@ -41,7 +52,7 @@ export function resetSelectionStore(): void {
   selectedType = null;
   selectedRackId = null;
   selectedGroupId = null;
-  selectedDeviceId = null;
+  selectedDeviceIds = [];
   selectedDeviceFace = null;
 }
 
@@ -64,6 +75,9 @@ export function getSelectionStore() {
     get selectedDeviceId() {
       return selectedDeviceId;
     },
+    get selectedDeviceIds() {
+      return selectedDeviceIds;
+    },
     get selectedDeviceFace() {
       return selectedDeviceFace;
     },
@@ -81,11 +95,15 @@ export function getSelectionStore() {
     get isDeviceSelected() {
       return isDeviceSelected;
     },
+    get isMultiDeviceSelected() {
+      return isMultiDeviceSelected;
+    },
 
     // Actions
     selectRack,
     selectGroup,
     selectDevice,
+    toggleDevice,
     clearSelection,
 
     // Helpers
@@ -107,7 +125,7 @@ function selectRack(rackId: string): void {
   selectedType = "rack";
   selectedRackId = rackId;
   selectedGroupId = null;
-  selectedDeviceId = null;
+  selectedDeviceIds = [];
   selectedDeviceFace = null;
 }
 
@@ -127,7 +145,7 @@ function selectGroup(groupId: string, activeRackId?: string): void {
   selectedType = "group";
   selectedRackId = activeRackId ?? null;
   selectedGroupId = groupId;
-  selectedDeviceId = null;
+  selectedDeviceIds = [];
   selectedDeviceFace = null;
 }
 
@@ -155,8 +173,44 @@ function selectDevice(
   selectedType = "device";
   selectedRackId = rackId;
   selectedGroupId = null;
-  selectedDeviceId = deviceId;
+  selectedDeviceIds = [deviceId];
   selectedDeviceFace = face ?? null;
+}
+
+/**
+ * Add a device to the device selection, or remove it if already selected
+ * (Ctrl/Cmd+click, #3735). A device in another rack, or clicked in another
+ * view than the selection's, starts a new single selection instead. When the
+ * selection's view is unknown the clicked view is adopted: callers check that
+ * the devices already selected are visible in it first.
+ */
+function toggleDevice(
+  rackId: string,
+  deviceId: string,
+  face?: SelectedDeviceFace,
+): void {
+  const sameScope =
+    selectedType === "device" &&
+    selectedRackId === rackId &&
+    (selectedDeviceFace === null ||
+      face === undefined ||
+      selectedDeviceFace === face);
+  if (!sameScope) {
+    selectDevice(rackId, deviceId, face);
+    return;
+  }
+  selectionDebug.state("toggleDevice: %s in rack %s", deviceId, rackId);
+  if (selectedDeviceIds.includes(deviceId)) {
+    const remaining = selectedDeviceIds.filter((id) => id !== deviceId);
+    if (remaining.length === 0) {
+      clearSelection();
+      return;
+    }
+    selectedDeviceIds = remaining;
+  } else {
+    selectedDeviceIds = [...selectedDeviceIds, deviceId];
+  }
+  selectedDeviceFace = selectedDeviceFace ?? face ?? null;
 }
 
 /**
@@ -164,16 +218,16 @@ function selectDevice(
  */
 function clearSelection(): void {
   selectionDebug.state(
-    "clearSelection (prev: %s, rack: %s, group: %s, device: %s)",
+    "clearSelection (prev: %s, rack: %s, group: %s, devices: %o)",
     selectedType,
     selectedRackId,
     selectedGroupId,
-    selectedDeviceId,
+    selectedDeviceIds,
   );
   selectedType = null;
   selectedRackId = null;
   selectedGroupId = null;
-  selectedDeviceId = null;
+  selectedDeviceIds = [];
   selectedDeviceFace = null;
 }
 

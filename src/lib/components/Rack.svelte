@@ -614,7 +614,10 @@
               rackHeight={rack.height}
               rackId={rack.id}
               deviceIndex={originalIndex}
-              selected={selectedDeviceId === placedDevice.id}
+              selected={selectedDeviceId === placedDevice.id ||
+                (selectionStore.isMultiDeviceSelected &&
+                  selectionStore.selectedRackId === rack.id &&
+                  selectionStore.selectedDeviceIds.includes(placedDevice.id))}
               uHeight={U_HEIGHT}
               rackWidth={RACK_WIDTH}
               nominalRackWidth={rack.width}

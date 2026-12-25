@@ -7,13 +7,16 @@
 import type { Rack, DeviceType, PlacedDevice } from "$lib/types";
 import {
   canPlaceDevice,
+  doFacesCollide,
+  doRangesOverlap,
   findAdjacentSlotForChild,
+  getDeviceURange,
   isContainerChild,
   type CellDirection,
 } from "./collision";
 import { UNITS_PER_U, heightToInternalUnits } from "./position";
 import { effectiveFace } from "./effective-face";
-import { orientDeviceType } from "./device-width";
+import { orientDeviceType, requiresCarrier } from "./device-width";
 
 /**
  * Result of attempting to find a valid position for device movement
@@ -259,4 +262,76 @@ export function getDeviceWithType(
   if (!deviceType) return null;
 
   return { device, deviceType };
+}
+
+/**
+ * Whether a set of rack-level devices can all move by the same whole-U offset
+ * (group move, #3735). All-or-nothing: false when any device would leave the
+ * rack or collide with a device outside the set. Devices in the set never
+ * block each other, since they keep their relative positions. Container
+ * children and unknown ids make the move invalid.
+ *
+ * @param deltaU - Offset in whole U; positive moves up
+ */
+export function canMoveDevicesBy(
+  rack: Rack,
+  deviceTypes: DeviceType[],
+  deviceIds: readonly string[],
+  deltaU: number,
+): boolean {
+  if (deviceIds.length === 0 || !Number.isInteger(deltaU)) return false;
+  const moving = new Set(deviceIds);
+  const members = rack.devices.filter((d) => moving.has(d.id));
+  if (members.length !== moving.size) return false;
+
+  // Check each member against the rack without the set, so set members never
+  // collide with each other.
+  const others: Rack = {
+    ...rack,
+    devices: rack.devices.filter((d) => !moving.has(d.id)),
+  };
+  const deltaInternal = deltaU * UNITS_PER_U;
+
+  // Members that already overlap each other (possible in imported data) would
+  // block each other as they move one at a time, so such a set never moves.
+  // This keeps the drag preview in step with what the move will do.
+  // Compared directly rather than through canPlaceDevice, which would also
+  // reject a member that currently sits outside the rack.
+  const footprint = (device: PlacedDevice) => {
+    const deviceType = deviceTypes.find((d) => d.slug === device.device_type);
+    return deviceType
+      ? {
+          range: getDeviceURange(device.position, deviceType.u_height),
+          face: effectiveFace(device, deviceType),
+        }
+      : null;
+  };
+  const footprints = members.map(footprint);
+  const membersOverlap = footprints.some((a, i) =>
+    footprints.some(
+      (b, j) =>
+        j > i &&
+        a !== null &&
+        b !== null &&
+        doRangesOverlap(a.range, b.range) &&
+        doFacesCollide(a.face, b.face),
+    ),
+  );
+  if (membersOverlap) return false;
+
+  return members.every((device) => {
+    if (isContainerChild(device)) return false;
+    const deviceType = deviceTypes.find((d) => d.slug === device.device_type);
+    if (!deviceType) return false;
+    // The store refuses to move carrier-requiring gear on bare rails.
+    if (requiresCarrier(deviceType)) return false;
+    return canPlaceDevice(
+      others,
+      deviceTypes,
+      deviceType.u_height,
+      device.position + deltaInternal,
+      undefined,
+      effectiveFace(device, deviceType),
+    );
+  });
 }

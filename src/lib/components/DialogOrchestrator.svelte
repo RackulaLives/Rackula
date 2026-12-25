@@ -553,6 +553,7 @@
     mode: getStorageMode(),
     canMoveDeviceSlot: canMoveSelectedDeviceSlot(),
     readOnly: uiStore.readOnly,
+    selectedDeviceCount: selectionStore.selectedDeviceIds.length,
   });
 
   // The rack and device index the mobile sheet is acting on. The bottom sheet
