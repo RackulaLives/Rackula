@@ -18,7 +18,7 @@
 - API env (desktop): `NODE_ENV=production`, `RACKULA_AUTH_MODE=none`, `CORS_ORIGIN=rackula://app`, `RACKULA_MAX_LAYOUTS=10000`, `DATA_DIR=<data folder>`.
 - Default data folder: `path.join(app.getPath("documents"), "Rackula")`. Settings file: `path.join(app.getPath("userData"), "settings.json")`.
 - Desktop `config.js`: `window.__RACKULA_CONFIG__ = { storage: "server", shareBaseUrl: "https://count.racku.la/" };`
-- Bundle aliases (copy of `api/wrangler.jsonc` `alias`, minus the filesystem driver): `@node-rs/argon2` -> `api/src/worker/argon2-stub.ts`, `pino` -> `api/src/worker/pino-stub.ts`, `hono/bun` -> `api/src/worker/hono-bun-stub.ts`. `hono/bun` is mandatory: it runs `var { write } = Bun;` at module eval and throws on Node.
+- Bundle aliases (copy of `api/wrangler.jsonc` `alias`, minus the filesystem driver): `@node-rs/argon2` -> `api/src/worker/argon2-stub.ts`, `pino` -> `api/src/worker/pino-stub.ts`, `@hono/bun` -> `api/src/worker/hono-bun-stub.ts`. The `@hono/bun` alias is mandatory: importing it on Node throws `Bun is not defined`.
 - CSP on scheme responses equals the CSP in `deploy/security-headers.conf` byte for byte.
 - Artifacts: macOS universal `.dmg` + `.zip` (hardened runtime, notarised); Windows NSIS, unsigned; Linux AppImage + `.deb`. Publish provider: GitHub, `RackulaLives/rackula-desktop` (releases only, no code). Nothing desktop is attached to releases in `RackulaLives/Rackula`.
 - Desktop version = tag without `v` (CalVer `YY.M.MICRO`).
@@ -30,7 +30,7 @@
 ## Review Focus
 
 1. Path traversal through the scheme, including encoded forms (`/%2e%2e/`, `/..%2f`): must return 404 and never read outside the SPA directory. Test in Task 3.
-2. PUT/POST bodies through `protocol.handle`: the rewritten request must carry the body (Node `Request` needs `duplex: "half"` for a stream body). Test in Task 3.
+2. PUT/POST bodies through the scheme handler must reach the API intact. Test in Task 3.
 3. Corrupt or missing `settings.json`: app falls back to the default folder, never crashes. Test in Task 4.
 4. Data folder unusable (path is a file, or not writable): a clear error, not a blank window. Test in Task 2.
 5. Offline or failed update check: logged, no dialog, no unhandled rejection. Test in Task 4.
@@ -73,11 +73,12 @@
 
 - Produces: `desktopApiEnv(dataDir: string): Record<string, string>` (exact values in Global Constraints).
 - Produces: `prepareDataDir(dataDir: string): Promise<void>`: creates the folder recursively; rejects with an `Error` whose message names the path when it exists as a file or is not writable (check with `fs.access(dir, W_OK)`).
-- Produces: `createDesktopApi(dataDir: string): Promise<{ fetch: (req: Request) => Promise<Response>; setDataDir: (dir: string) => Promise<void> }>`. Sets `process.env.DATA_DIR`, calls `prepareDataDir`, awaits `createApp(desktopApiEnv(dataDir))`. `setDataDir` runs `prepareDataDir` then updates `process.env.DATA_DIR` (the filesystem driver reads it per call, `api/src/storage/filesystem.ts:30`).
+- Produces: `createDesktopApi(dataDir: string): Promise<{ fetch: (req: Request) => Promise<Response>; setDataDir: (dir: string) => Promise<void> }>`. Sets `process.env.DATA_DIR`, calls `prepareDataDir`, awaits `createApp(desktopApiEnv(dataDir))`. `setDataDir` runs `prepareDataDir`, waits for in-flight `fetch` calls to settle, then updates `process.env.DATA_DIR`. The wait matters because the filesystem driver re-reads it on every call (`api/src/storage/filesystem.ts:30`), so a mid-request switch could split one save across two folders.
 
 - [ ] **Step 1: Write the failing tests** in `desktop/src/api.test.ts` (each test uses a fresh `fs.mkdtemp` folder):
-  - `"saves a layout to the data folder with a rackula:// origin"`: `createDesktopApi(tmp)`; send a PUT to `http://rackula.desktop/api/layouts/<id>` with header `Origin: rackula://app` and the body shape used by the PUT tests in `api/src/routes/layouts.test.ts`; expect `res.ok`; expect a file ending `.rackula.yaml` under `tmp`.
+  - `"saves a layout to the data folder with a rackula:// origin"`: `createDesktopApi(tmp)`; send a PUT to `rackula://app/api/layouts/<id>` with header `Origin: rackula://app` and the body shape used by the PUT tests in `api/src/routes/layouts.test.ts`; expect `res.ok`; expect a file ending `.rackula.yaml` under `tmp`.
   - `"setDataDir switches which folder is listed"`: save one layout in folder A, `setDataDir(B)`, GET `/api/layouts`; expect the list to be empty.
+  - `"setDataDir waits for an in-flight save"`: start a PUT without awaiting it, call `setDataDir(B)`, await both; expect the layout file under A and nothing under B.
   - `"desktop env lifts the layout limit"`: `resolveApiSecurityConfig(desktopApiEnv(tmp)).maxLayouts` equals `10000` (import from `api/src/security/config.ts`; check the exact property name there).
   - `"prepareDataDir rejects when the path is a file"`: write a file at `tmp/x`; expect `prepareDataDir(tmp + "/x")` to reject with a message containing that path.
 - [ ] **Step 2: Run** `cd desktop && npm install && npx vitest run src/api.test.ts`. Expected: FAIL (modules missing). `api/node_modules` must exist (`cd api && bun install`).
@@ -98,13 +99,13 @@
 - Consumes: `createDesktopApi(...).fetch` from Task 2.
 - Produces: `DESKTOP_CSP: string` in `csp.ts`.
 - Produces: `createSchemeHandler(opts: { apiFetch: (req: Request) => Promise<Response>; spaDir: string }): (req: Request) => Promise<Response>`.
-  - `/api/*`: rebuild as `new Request("http://rackula.desktop" + pathname + search, { method, headers, body, duplex: "half" })` and pass to `apiFetch`. The rewrite is required: Hono's path parser assumes an `http(s)://` prefix and misroutes `rackula://app/...`.
+  - `/api/*`: pass the request to `apiFetch` unchanged. Hono 5 routes `rackula://app/...` URLs correctly (verified on Node), so no URL rewrite.
   - `/__desktop/blank`: empty `text/html` document (used by Task 4's folder switch).
   - Other paths: decode, resolve against `spaDir`, refuse anything resolving outside it (404). Existing file: serve with content type from extension. Missing path with no extension: serve `spaDir/index.html`. Missing path with an extension: 404.
   - Every non-API response gets `Content-Security-Policy: DESKTOP_CSP`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
 
 - [ ] **Step 1: Write the failing tests** (fake `apiFetch` records the request; `spaDir` is a temp folder holding `index.html` and `assets/app.js`):
-  - `"routes /api requests to the API with an http URL"`: GET `rackula://app/api/health?x=1`; recorded URL is `http://rackula.desktop/api/health?x=1`.
+  - `"routes /api requests to the API"`: GET `rackula://app/api/health?x=1`; the recorded request URL is `rackula://app/api/health?x=1`.
   - `"forwards PUT bodies to the API"`: PUT `rackula://app/api/layouts/a` with body `"hello"`; `await recorded.text()` is `"hello"`.
   - `"serves SPA files with CSP"`: GET `/assets/app.js`; status 200, body matches, `Content-Security-Policy` equals `DESKTOP_CSP`.
   - `"falls back to index.html for app routes"`: GET `/some/route`; body is `index.html` contents.
@@ -123,20 +124,23 @@
 - Create: `desktop/src/settings.ts`
 - Create: `desktop/src/updater.ts`
 - Create: `desktop/src/main.ts`
-- Test: `desktop/src/settings.test.ts`, `desktop/src/updater.test.ts`
+- Create: `desktop/src/working-copy-swap.ts`
+- Test: `desktop/src/settings.test.ts`, `desktop/src/updater.test.ts`, `desktop/src/working-copy-swap.test.ts`
 
 **Interfaces:**
 
 - Consumes: `createDesktopApi`, `prepareDataDir` (Task 2); `createSchemeHandler` (Task 3).
 - Produces: `readSettings(file: string, defaults: { dataDir: string }): Promise<{ dataDir: string }>`: missing file, unparseable JSON, or a non-string `dataDir` all return `defaults`.
+- Produces: `workingCopySwapScript(oldDir: string, newDir: string): string` in `desktop/src/working-copy-swap.ts`: JavaScript source that copies `Rackula:autosave` (key from `src/lib/storage/working-copy.ts`) to `Rackula:desktop-autosave:<oldDir>`, then replaces `Rackula:autosave` with the value stored under `Rackula:desktop-autosave:<newDir>`, or removes it when there is none. Folder paths are embedded with `JSON.stringify`. The copy is written before `Rackula:autosave` is touched, so a quota error leaves it intact.
 - Produces: `writeSettings(file: string, settings: { dataDir: string }): Promise<void>`: write to a temp file then rename.
 - Produces: `startUpdateChecks(updater: { checkForUpdatesAndNotify(): Promise<unknown>; on(event: "error", cb: (err: unknown) => void): void }, log: (msg: string, err?: unknown) => void): Promise<void>`: never rejects; logs errors from the promise and the `error` event.
 
 - [ ] **Step 1: Write the failing tests**:
   - `settings.test.ts`: `"returns defaults when the file is missing"`, `"returns defaults when the file is corrupt"` (contents `"{not json"`), `"returns defaults when dataDir is not a string"`, `"round-trips written settings"`.
   - `updater.test.ts`: `"swallows a rejected update check and logs it"`: fake updater whose `checkForUpdatesAndNotify` rejects with `new Error("offline")`; `await expect(startUpdateChecks(fake, log)).resolves.toBeUndefined()`; `log` called with that error. `"logs updater error events"`: emit `error` through the registered callback; `log` called.
-- [ ] **Step 2: Run** `cd desktop && npx vitest run src/settings.test.ts src/updater.test.ts`. Expected: FAIL.
-- [ ] **Step 3: Implement** `settings.ts` and `updater.ts`.
+  - `working-copy-swap.test.ts` (run the script with `node:vm` against an in-memory `localStorage`): `"sets the old folder's copy aside and starts the new folder clean"`; `"restores a folder's copy when switching back"`; `"handles quotes and backslashes in folder paths"` (`C:\\Users\\O'Brien\\"rack"`); `"keeps the working copy when storage is full"`: `setItem` throws, the script throws, and `Rackula:autosave` is unchanged.
+- [ ] **Step 2: Run** `cd desktop && npx vitest run src/settings.test.ts src/updater.test.ts src/working-copy-swap.test.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** `settings.ts`, `updater.ts`, and `working-copy-swap.ts`.
 - [ ] **Step 4: Run** the same command. Expected: PASS.
 - [ ] **Step 5: Implement `main.ts`** (no unit tests; Task 5's packaged smoke covers it). Required behaviour:
   - Before `app.whenReady()`: `protocol.registerSchemesAsPrivileged` for `rackula` with the four privileges; `app.requestSingleInstanceLock()`, quit if not acquired, focus and restore the window on `second-instance`.
@@ -144,7 +148,8 @@
   - `protocol.handle("rackula", createSchemeHandler({ apiFetch, spaDir: path.join(app.getAppPath(), "app", "spa") }))`.
   - `BrowserWindow` with the Global Constraints `webPreferences`, loads `rackula://app/`.
   - `will-navigate`: allow only URLs starting `rackula://app/`. `setWindowOpenHandler`: `shell.openExternal` for `https:` URLs, always `{ action: "deny" }`.
-  - App menu (default role menus plus File > "Change Data Folder..."). Flow: pick folder with `dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] })`; cancelled or same folder means no-op. Register a one-shot `will-prevent-unload` listener that does not call `preventDefault` (so the page's `beforeunload` cancels the navigation) and shows a message box "Save your changes before changing the data folder."; then `loadURL("rackula://app/__desktop/blank")`. If that navigation completes: `executeJavaScript('localStorage.removeItem("Rackula:autosave")')` (key from `src/lib/storage/working-copy.ts`), `api.setDataDir(newDir)`, `writeSettings`, `loadURL("rackula://app/")`. If `setDataDir` rejects, show the error and reload the old folder.
+  - App menu (default role menus plus File > "Change Data Folder..."). Flow: pick folder with `dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] })`; cancelled or same folder means no-op. Register a one-shot `will-prevent-unload` listener that does not call `preventDefault` (so the page's `beforeunload` cancels the navigation) and shows a message box "Save your changes before changing the data folder."; then `loadURL("rackula://app/__desktop/blank")`. If that navigation completes: `api.setDataDir(newDir)`; then swap the working copy with `executeJavaScript(workingCopySwapScript(oldDir, newDir))`; then `writeSettings`; then `loadURL("rackula://app/")`. If any step fails, set the API back to the old folder, show the error, and reload the old folder with its working copy intact.
+  - The working copy is never deleted. `shouldWarnBeforeUnload` (`src/lib/storage/unload-risk.ts`) stays quiet for a dirty layout whose save already failed, so deleting the copy could destroy the only version of those changes.
   - After the window loads, when `app.isPackaged`: `startUpdateChecks(autoUpdater, console.error)`.
 - [ ] **Step 6: Commit** `feat(desktop): main process, settings, updater (#3652)`.
 
@@ -162,10 +167,10 @@
 - Consumes: everything above; root `npm run build` output in `dist/`.
 - Produces: `npm run build` in `desktop/` (bundle + SPA copy), `npm run dist` (electron-builder), `npm run e2e` (smoke against the unpacked app in `desktop/release/*-unpacked` or the `.app`).
 
-- [ ] **Step 1: Write the smoke test** `desktop/e2e/smoke.spec.ts`, `"saves a layout to disk and reloads it after restart"`: create a temp data folder; `_electron.launch({ executablePath, env: { ...process.env, RACKULA_DESKTOP_DATA_DIR: tmp } })`; create a rack and save, reusing the rack-creation steps from the existing helpers in `e2e/`; expect a `.rackula.yaml` file under `tmp`; close; relaunch with the same env; expect the rack name to be visible.
+- [ ] **Step 1: Write the smoke test** `desktop/e2e/smoke.spec.ts`, `"saves a layout to disk and reloads it after restart"`: create a temp data folder; `_electron.launch({ executablePath, env: { ...process.env, RACKULA_DESKTOP_DATA_DIR: tmp } })`; create a rack and save, reusing the rack-creation steps from the existing helpers in `e2e/`; expect a `.rackula.yaml` file under `tmp`; close; relaunch with the same data folder but a fresh user data folder, so the browser-side working copy cannot stand in for the file; open the saved layout; expect the rack name to be visible. Both launches use a temp user data folder so the test never touches an installed Rackula.
 - [ ] **Step 2: Implement `build.mjs`**: esbuild `src/main.ts` to `dist/main.mjs` (`platform: "node"`, `format: "esm"`, `bundle: true`, `external: ["electron"]`, the three aliases); copy `../dist` to `app/spa`; overwrite `app/spa/config.js` with the Global Constraints contents. Fail if `../dist/index.html` is missing.
 - [ ] **Step 3: Write `electron-builder.yml`**: `appId: la.racku.desktop`, `productName: Rackula`, `files: [dist/**, app/**, package.json]`; `mac`: target `dmg` and `zip`, arch `universal`, `hardenedRuntime: true`, entitlements, `notarize: true`; `win`: target `nsis`; `linux`: targets `AppImage` and `deb`, category `Development`; `publish: { provider: github, owner: RackulaLives, repo: rackula-desktop }`.
-- [ ] **Step 4: Run** `npm run build` at the root, then `cd desktop && npm run build && npx electron-builder --dir && npm run e2e`. Expected: smoke PASSES locally (macOS unsigned `--dir` build is fine locally).
+- [ ] **Step 4: Run** `npm run build` at the root, then `cd desktop && npm run build && npx electron-builder --dir && npm run e2e`. Expected: smoke PASSES locally (macOS unsigned `--dir` build is fine locally; set `CSC_IDENTITY_AUTO_DISCOVERY=false` so a local build never uses the developer's signing identity).
 - [ ] **Step 5: Commit** `feat(desktop): packaging and packaged-app smoke (#3652)`.
 
 ### Task 6: CI, release pipeline, docs

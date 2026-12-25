@@ -59,7 +59,7 @@ The user chose approach 1.
 
 - New top-level `desktop/` package (npm), containing the Electron main process, packaging config, and desktop tests.
 - The SPA is the normal production build (`npm run build` at the root), copied into the app bundle with a `config.js` that sets `{ storage: "server" }`.
-- The API is bundled from `api/src/` into a single Node-compatible file at build time, configured with the filesystem driver and auth mode `none`. `createApp()` is async; await it before registering the scheme handler. The `@node-rs/argon2` native addon is not included; it is only loaded by dynamic import when auth mode is `local` (`api/src/app.ts:316`), so the bundler must leave that import unresolved or stubbed. `hono/bun` is pulled in by `api/src/security/rate-limit-middleware.ts` and must be aliased to `api/src/worker/hono-bun-stub.ts`, as the Worker build does: it runs `var { write } = Bun;` at module eval and throws outside Bun. With no peer address the rate limiter skips itself.
+- The API is bundled from `api/src/` into a single Node-compatible file at build time, configured with the filesystem driver and auth mode `none`. `createApp()` is async; await it before registering the scheme handler. The `@node-rs/argon2` native addon is not included; it is only loaded by dynamic import when auth mode is `local` (`api/src/app.ts:316`), so the bundler must leave that import unresolved or stubbed. `@hono/bun` is pulled in by `api/src/security/rate-limit-middleware.ts` and must be aliased to `api/src/worker/hono-bun-stub.ts`, as the Worker build does: importing it outside Bun throws. With no peer address the rate limiter skips itself.
 
 ### No network port
 
@@ -78,7 +78,7 @@ The user chose approach 1.
 
 - Data folder default: `~/Documents/Rackula` (platform documents path via `app.getPath("documents")`). Created on first run.
 - Data folder is changeable from an app menu item ("Change Data Folder...") using a native folder dialog. The choice persists in a small settings file under `app.getPath("userData")`. Changing it points the API at the new `DATA_DIR` (read per call, `api/src/storage/filesystem.ts:30`) and reloads the window.
-- The SPA keeps one global working copy in localStorage (`Rackula:autosave`, `src/lib/storage/working-copy.ts`). It must never carry one folder's layout into another. If the working copy has unsaved changes, the menu action refuses with a native dialog asking the user to save first; otherwise the working copy is cleared before the reload. Mechanism is the builder's (Claude's call).
+- The SPA keeps one global working copy in localStorage (`Rackula:autosave`, `src/lib/storage/working-copy.ts`). It must never carry one folder's layout into another. If a save is pending or in flight, the menu action refuses with a native dialog asking the user to save first. Otherwise the working copy is set aside for the old folder and the new folder starts with its own, so nothing is carried across and nothing is deleted: a layout whose save failed comes back when the user returns to that folder (Claude's call).
 - On-disk format is exactly the server's: per-layout folders, YAML, `assets/{deviceId}/{face}.{ext}`, snapshots. A folder copied from a self-hosted `/data` opens in the app, and the reverse.
 - The server's per-asset size, per-layout asset count, and 1 MB YAML cap apply unchanged. The layout count limit is raised: the desktop sets `RACKULA_MAX_LAYOUTS=10000` (the parser's maximum, `api/src/security/config.ts:484-492`), since 100 is a shared-server guard and a desktop user owns their disk (Claude's call).
 - One writer per folder. The single-instance lock covers two copies of the app; a second writer (cloud sync client, a server sharing the folder over a NAS, another machine) is out of scope. The README warns that `~/Documents` may be cloud-synced (OneDrive Known Folder Move, iCloud Desktop and Documents) and that sync conflict copies can confuse the layout scan (Claude's call).
@@ -123,7 +123,7 @@ The user chose approach 1.
 Worth testing (per the TDD protocol):
 
 - Scheme routing: `/api/*` reaches Hono, SPA paths fall back to `index.html`, paths outside the bundle are refused (no path traversal out of the SPA directory).
-- Data folder change: the API reads the new folder; layouts from the old folder are not shown; a dirty working copy blocks the switch.
+- Data folder change: the API reads the new folder; layouts from the old folder are not shown; a pending save blocks the switch; a set-aside working copy returns with its folder.
 - Share links use `shareBaseUrl` when set and the current origin otherwise.
 - Packaged-app smoke via Playwright's Electron support, run on all three OSes in CI: launch, create a layout, save, assert the YAML exists in the data folder, relaunch, assert it loads.
 
