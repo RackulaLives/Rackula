@@ -3,9 +3,18 @@
  * web app keeps one global copy, so without this a layout from one folder
  * would be saved into another. A copy that belongs to a different folder is
  * set aside under that folder's own key, never deleted.
+ *
+ * It refuses to run anywhere but on `blankUrl`: the web app would write its
+ * layout back over the swapped copy.
  */
-export function workingCopySwapScript(dataDir: string): string {
+export function workingCopySwapScript(
+  dataDir: string,
+  blankUrl: string,
+): string {
   return `(() => {
+  if (location.href !== ${JSON.stringify(blankUrl)}) {
+    throw new Error("The blank page is not showing");
+  }
   // The key in src/lib/storage/working-copy.ts.
   const COPY = "Rackula:autosave";
   const OWNER = "Rackula:desktop-data-dir";

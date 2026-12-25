@@ -5,7 +5,11 @@ import { desktopApiEnv } from "./api-env";
 
 export interface DesktopApi {
   fetch: (req: Request) => Promise<Response>;
-  setDataDir: (dir: string, options?: { readOnly?: boolean }) => Promise<void>;
+  /** `beforeSwitch` runs right before the switch and can stop it by throwing. */
+  setDataDir: (
+    dir: string,
+    options?: { readOnly?: boolean; beforeSwitch?: () => void },
+  ) => Promise<void>;
   /** True if no request is running. */
   isIdle: () => boolean;
   /** Resolves once no request is running, however long that takes. */
@@ -75,6 +79,7 @@ export async function createDesktopApi(
       // mid-request could split one save across two folders. Check again after
       // waiting, so nothing can start between the check and the switch.
       while (!isIdle()) await waitUntilIdle();
+      options?.beforeSwitch?.();
       process.env.DATA_DIR = dir;
     },
   };

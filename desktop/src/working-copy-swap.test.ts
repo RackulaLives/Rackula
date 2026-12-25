@@ -20,8 +20,13 @@ const localStorage = {
   },
 };
 
-const swapTo = (dataDir: string) =>
-  runInNewContext(workingCopySwapScript(dataDir), { localStorage });
+const BLANK_URL = "rackula://app/__desktop/blank";
+
+const swapTo = (dataDir: string, page = BLANK_URL) =>
+  runInNewContext(workingCopySwapScript(dataDir, BLANK_URL), {
+    localStorage,
+    location: { href: page },
+  });
 
 beforeEach(() => {
   items = new Map();
@@ -87,6 +92,18 @@ describe("workingCopySwapScript", () => {
     swapTo("/a");
 
     expect(items.has(COPY)).toBe(false);
+  });
+
+  it("refuses to run on any page but the blank one", () => {
+    items.set(COPY, "layout a");
+    swapTo("/a");
+    const before = new Map(items);
+
+    expect(() => swapTo("/b", "rackula://app/")).toThrow(
+      "The blank page is not showing",
+    );
+
+    expect(items).toEqual(before);
   });
 
   it("handles quotes and backslashes in folder paths", () => {

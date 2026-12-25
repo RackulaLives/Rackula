@@ -1,5 +1,5 @@
 import path from "node:path";
-import { setImmediate, setTimeout } from "node:timers/promises";
+import { setTimeout } from "node:timers/promises";
 import { app, BrowserWindow, dialog, Menu, protocol, shell } from "electron";
 import electronUpdater from "electron-updater";
 import { createDesktopApi, type DesktopApi } from "./api";
@@ -12,6 +12,7 @@ const APP_URL = "rackula://app/";
 const BLANK_URL = "rackula://app/__desktop/blank";
 /** Chromium's code for a cancelled navigation, which is not a failure. */
 const ERR_ABORTED = -3;
+const OTHER_PAGE_ERROR = "Another page was loading. Try again.";
 /** How long a quit waits for running API requests. */
 const QUIT_WAIT_MS = 10_000;
 /**
@@ -160,6 +161,9 @@ function createWindow(): BrowserWindow {
     else if (leaving) leaving.refused = true;
   });
 
+  // Neither the blank page nor the app page may be reached by going Back.
+  webContents.on("did-navigate", () => webContents.navigationHistory.clear());
+
   // Covers reloads. While busy, whoever called loadURL reports the failure.
   webContents.on("did-fail-load", (_event, code, reason, url, isMainFrame) => {
     if (busy || !isMainFrame || code === ERR_ABORTED) return;
@@ -173,33 +177,18 @@ function createWindow(): BrowserWindow {
 }
 
 /**
- * Load `url`, also if the user reloads meanwhile. A reload cancels this load
- * and may bring back the previous page instead, so load `url` again.
+ * Fail unless the blank page is showing. The folder and the working copy must
+ * not change under the web app, which could then save a layout to the wrong
+ * folder.
  */
-async function loadPage(window: BrowserWindow, url: string): Promise<void> {
-  for (;;) {
-    try {
-      return await window.loadURL(url);
-    } catch (error) {
-      const aborted = (error as { errno?: number }).errno === ERR_ABORTED;
-      if (
-        !aborted ||
-        leaving?.refused ||
-        window.isDestroyed() ||
-        !window.webContents.isLoadingMainFrame()
-      ) {
-        throw error;
-      }
-      // Still inside the event that started the reload. Let it finish first.
-      await setImmediate();
-    }
+function requireBlankPage({ webContents }: BrowserWindow): void {
+  // Not getURL(), which can be the URL of a page that is still on its way.
+  if (
+    webContents.mainFrame.url !== BLANK_URL ||
+    webContents.isLoadingMainFrame()
+  ) {
+    throw new Error(OTHER_PAGE_ERROR);
   }
-}
-
-/** Load the app and forget the blank page, so Back cannot return to it. */
-async function loadAppPage(window: BrowserWindow): Promise<void> {
-  await loadPage(window, APP_URL);
-  window.webContents.navigationHistory.clear();
 }
 
 /** Leave the app page. Resolves to false if the page objects and stays. */
@@ -207,12 +196,12 @@ async function leaveAppPage(window: BrowserWindow): Promise<boolean> {
   const attempt = { refused: false };
   leaving = attempt;
   try {
-    await loadPage(window, BLANK_URL);
+    await window.loadURL(BLANK_URL);
     return true;
   } catch (error) {
     // Electron emits will-prevent-unload before it rejects the load.
     if (attempt.refused) return false;
-    throw error;
+    throw new Error(OTHER_PAGE_ERROR, { cause: error });
   } finally {
     leaving = null;
   }
@@ -224,11 +213,13 @@ async function swapWorkingCopy(
   dataDir: string,
 ): Promise<void> {
   try {
-    await window.webContents.executeJavaScript(workingCopySwapScript(dataDir));
+    await window.webContents.executeJavaScript(
+      workingCopySwapScript(dataDir, BLANK_URL),
+    );
   } catch (error) {
     // Electron's own message only points at the renderer console.
     throw new Error(
-      `Could not set aside unsaved changes before opening "${dataDir}". The app's storage may be full.`,
+      `Could not set aside unsaved changes before opening "${dataDir}". Another page was loading, or the app's storage is full.`,
       { cause: error },
     );
   }
@@ -251,7 +242,34 @@ function buildMenu(changeDataFolder: () => void): Menu {
       ],
     },
     { role: "editMenu" },
-    { role: "viewMenu" },
+    {
+      // The viewMenu role, but without reloads while busy: they would cancel
+      // the page load that is under way.
+      label: "View",
+      submenu: [
+        {
+          label: "Reload",
+          accelerator: "CmdOrCtrl+R",
+          click: () => {
+            if (!busy) win?.webContents.reload();
+          },
+        },
+        {
+          label: "Force Reload",
+          accelerator: "Shift+CmdOrCtrl+R",
+          click: () => {
+            if (!busy) win?.webContents.reloadIgnoringCache();
+          },
+        },
+        { role: "toggleDevTools" },
+        { type: "separator" },
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
     { role: "windowMenu" },
   ]);
 }
@@ -289,27 +307,35 @@ async function start(): Promise<void> {
 
   async function switchDataFolder(newDir: string): Promise<void> {
     const oldDir = dataDir;
+    let swapped = false;
     let saved = false;
     try {
-      await api.setDataDir(newDir);
+      if (!(await leaveAppPage(window))) return;
+      await api.setDataDir(newDir, {
+        beforeSwitch: () => requireBlankPage(window),
+      });
       await swapWorkingCopy(window, newDir);
+      swapped = true;
       await writeSettings(settingsFile, { dataDir: newDir });
       saved = true;
-      await loadAppPage(window);
+      await window.loadURL(APP_URL);
       dataDir = newDir;
     } catch (error) {
       if (window.isDestroyed()) return;
       try {
+        // The app page may be showing, or an error page without storage access.
+        if (swapped) await window.loadURL(BLANK_URL);
         // The old folder may be read-only: that can be why the user switches.
         await api.setDataDir(oldDir, { readOnly: true });
-        // If the app page failed to load, its error page has no storage access.
-        await loadPage(window, BLANK_URL);
-        await swapWorkingCopy(window, oldDir);
+        if (swapped) await swapWorkingCopy(window, oldDir);
         if (saved) await writeSettings(settingsFile, { dataDir: oldDir });
       } finally {
         showError("Could not change the data folder", error);
       }
-      await loadAppPage(window);
+      // If the app page never went away, it still holds the unsaved changes.
+      if (swapped || window.webContents.mainFrame.url !== APP_URL) {
+        await window.loadURL(APP_URL);
+      }
     }
   }
 
@@ -319,7 +345,7 @@ async function start(): Promise<void> {
     try {
       const newDir = await pickFolder(dataDir, window);
       if (!newDir || newDir === dataDir) return;
-      if (await leaveAppPage(window)) await switchDataFolder(newDir);
+      await switchDataFolder(newDir);
     } catch (error) {
       quitWithError(error);
     } finally {
@@ -331,14 +357,14 @@ async function start(): Promise<void> {
 
   // The folder can change without the menu: picked above, a lost settings
   // file, or a crash during a switch. So check the working copy every time.
-  await loadPage(window, BLANK_URL);
+  await window.loadURL(BLANK_URL);
   await swapWorkingCopy(window, dataDir);
   // Saved on the first start too, so a later start knows the folder was used.
   if (!fixedDataDir && dataDir !== savedDir) {
     await writeSettings(settingsFile, { dataDir });
   }
   window.show();
-  await loadAppPage(window);
+  await window.loadURL(APP_URL);
   busy = false;
 
   if (app.isPackaged && !fixedDataDir) {

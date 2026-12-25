@@ -96,6 +96,21 @@ describe("createDesktopApi", () => {
     expect(await listLayouts()).toEqual([]);
   });
 
+  it("setDataDir keeps the current folder when beforeSwitch throws", async () => {
+    const api = await createDesktopApi(folderA);
+    const beforeSwitch = () => {
+      throw new Error("not now");
+    };
+
+    await expect(api.setDataDir(folderB, { beforeSwitch })).rejects.toThrow(
+      "not now",
+    );
+
+    expect((await api.fetch(putRequest(LAYOUT_ID))).ok).toBe(true);
+    expect(await savedLayoutFiles(folderA)).not.toEqual([]);
+    expect(await readdir(folderB)).toEqual([]);
+  });
+
   it("setDataDir waits for an in-flight save", async () => {
     const api = await createDesktopApi(folderA);
     const held = heldPutRequest(LAYOUT_ID);
