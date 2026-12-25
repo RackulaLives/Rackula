@@ -81,9 +81,9 @@ Rackula also runs as a desktop app that saves layouts to a folder on your comput
 - Windows (x64): run the `.exe`. It is not signed yet, so SmartScreen may block it. Choose "More info", then "Run anyway".
 - Linux (x64): use the `.deb` or the `.AppImage`. On Ubuntu 24.04 and later, use the `.deb`. It installs the AppArmor profile that Chromium's sandbox needs, and the AppImage does not.
 
-The app checks for updates when it starts and installs them when you quit.
+The app checks for updates when it starts and installs them when you quit. On Linux, updating a `.deb` install may ask for your password when you quit.
 
-Layouts are saved in a `Rackula` folder inside your Documents folder. To use a different folder, choose File > Change Data Folder.
+Layouts are saved in a `Rackula` folder inside your Documents folder. To use a different folder, choose File > Change Data Folder. This does not move your existing layouts, so move the files yourself.
 
 - OneDrive or iCloud may be syncing your Documents folder. Only one program should write to the data folder at a time, so do not run the app on two computers that sync the same folder.
 - A self-hosted server's `/data` folder has the same format, so you can use a folder from one with the other.

@@ -85,7 +85,9 @@ gh release edit <bad> --prerelease --repo RackulaLives/rackula-desktop
 gh release edit <previous> --latest --repo RackulaLives/rackula-desktop
 ```
 
-The bad release is still listed with its installers, so then delete its files:
+If the first desktop release is the bad one, there is no previous release, so skip the second command.
+
+The bad release is still listed with its installers, so then delete its files. Immutable releases must stay off in `rackula-desktop`, or its files cannot be deleted.
 
 ```bash
 gh release view <bad> --repo RackulaLives/rackula-desktop --json assets --jq '.assets[].name' \
