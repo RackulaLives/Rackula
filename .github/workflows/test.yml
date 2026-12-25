@@ -52,7 +52,7 @@ jobs:
           }
           is_desktop() {
             case "$1" in
-              desktop/* | api/* | src/* | static/* | package.json | package-lock.json | vite.config.ts) return 0 ;;
+              desktop/* | api/* | src/* | static/* | deploy/security-headers.conf | index.html | login.html | svelte.config.js | package.json | package-lock.json | vite.config.ts) return 0 ;;
               *) return 1 ;;
             esac
           }
