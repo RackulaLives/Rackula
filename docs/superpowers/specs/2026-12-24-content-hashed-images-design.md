@@ -2,7 +2,7 @@
 
 Issue: #3765. Resolves #3730 and #3747. Replaces the approach in PR #3743.
 
-Status: draft for maintainer review. A builder check against the code has been done and its findings are folded in.
+Status: approved by the maintainer on 2026-12-24. A builder check against the code has been done and its findings are folded in.
 
 The maintainer decided where the image list lives, that mismatched versions refuse to save, and the behaviour in Goals. Everything else is the author's proposal.
 
@@ -118,7 +118,9 @@ A request that has the new header but no `X-Rackula-Updated-At` over an existing
 
 ### Upload a losing copy as a snapshot
 
-`POST /layouts/:uuid/snapshots` accepts the marker and fingerprints, including ones the server no longer has. Restoring such a snapshot warns about those images. The nginx write-token rule must cover this `POST` as well; today it does not, so this upload fails when a write token is set.
+`/layouts/:uuid/snapshots` accepts the marker and fingerprints, including ones the server no longer has. Restoring such a snapshot warns about those images.
+
+The client sends this upload with `PUT`. Today it uses `POST`, which nginx does not add the write token to, so it fails when a token is set. Adding the token to `POST` in nginx would be unsafe: the API skips its cross-site check for requests that carry the token, and another site can send a simple `POST` without a preflight. `POST` stays for older clients.
 
 ### Locking and crash safety
 
@@ -239,10 +241,11 @@ On R2, one window remains: a save that names an unused image at the moment clean
 
 Each step is its own PR and leaves main releasable, since every push to main deploys the dev environment.
 
-1. Fix the data loss that exists today, in three small independent changes:
+1. Fix the data loss that exists today, in small independent changes (plan: `docs/plans/2026-12-24-content-hashed-images-step-1.md`):
    - `reconcileServerAssets` uploads over the existing image without deleting it first. The quota check already allows a replacement at the limit.
-   - Restoring a snapshot backs up the current version. Until the new header exists, the client can send a base that cannot match.
-   - The bundled nginx allows 5MB images and adds the write token to `POST`.
+   - Restoring a snapshot backs up the current version, by sending a base that cannot match.
+   - The client adopts the saved version as its base even when an image upload then fails. Today each retry looks like a conflict and can use up a snapshot.
+   - The bundled nginx allows 5MB images, and snapshot uploads use `PUT`.
 2. Server storage. The new routes, save checks, locking, cleanup and `imageRefs`, on both drivers. Nothing uses them yet, and the version guard has no effect until a layout is converted.
 3. App. References, saving, retrying, working copy, import, snapshot restore, export and the mismatch messages. The old image write routes return 410 for converted layouts.
 4. Remove the old writes. The old image write routes return 410 for every layout, and the client code for them is deleted.
