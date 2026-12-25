@@ -643,7 +643,8 @@ export function generateShareUrl(layout: Layout): string | null {
 
   const baseUrl =
     typeof window !== "undefined"
-      ? window.location.origin + window.location.pathname
+      ? window.__RACKULA_CONFIG__?.shareBaseUrl ||
+        window.location.origin + window.location.pathname
       : "https://app.racku.la/";
   return `${baseUrl}?l=${encoded}`;
 }

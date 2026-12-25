@@ -41,6 +41,7 @@ declare global {
     __RACKULA_CONFIG__?: {
       storage?: string;
       env?: string;
+      shareBaseUrl?: string;
     };
   }
 }
