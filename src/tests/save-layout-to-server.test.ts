@@ -420,14 +420,49 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
         c.url.endsWith(`/assets/${SERVER_UUID}/${DEVICE_ID}/rear`),
     );
     expect(rearPut).toBeUndefined();
-    // The desired front face is re-PUT (DELETE-then-PUT dodges the 507 on an
-    // at-limit replace).
+    // The desired front face is uploaded over the stored copy.
     const frontPut = calls.find(
       (c) =>
         c.method === "PUT" &&
         c.url.endsWith(`/assets/${SERVER_UUID}/${DEVICE_ID}/front`),
     );
     expect(frontPut).toBeDefined();
+  });
+
+  it("never deletes an image it is replacing, even when the upload fails", async () => {
+    const { fetchMock, calls } = makeRoutedFetch({
+      listing: [{ deviceSlug: DEVICE_ID, face: "front", ext: "png", size: 16 }],
+      failAssetPut: true,
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      saveLayoutToServer(
+        createTestLayout({ metadata: { id: SERVER_UUID } }),
+        imageMap([[PLACEMENT_KEY, userFace()]]),
+        null,
+      ),
+    ).rejects.toThrow();
+
+    expect(calls.filter((c) => c.method === "DELETE")).toEqual([]);
+  });
+
+  it("deletes removed images before uploading new ones, so a full layout can swap", async () => {
+    const { fetchMock, calls } = makeRoutedFetch({
+      listing: [{ deviceSlug: DEVICE_ID, face: "rear", ext: "png", size: 16 }],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await saveLayoutToServer(
+      createTestLayout({ metadata: { id: SERVER_UUID } }),
+      imageMap([[PLACEMENT_KEY, userFace()]]),
+      null,
+    );
+
+    const assetWrites = calls
+      .filter((c) => c.method !== "GET" && c.url.includes("/assets/"))
+      .map((c) => `${c.method} ${c.url.split("/").pop()}`);
+    expect(assetWrites).toEqual(["DELETE rear", "PUT front"]);
   });
 
   // #3404: a face the layout still references but that is not in memory (its

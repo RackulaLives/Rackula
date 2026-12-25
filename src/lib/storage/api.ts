@@ -534,11 +534,11 @@ function diskDeviceIdFor(
  * faces/devices and crash-leaked orphans), unless the layout still references
  * them: the in-memory image set can lag the layout (a face whose eager fetch
  * failed, or a working copy restored without images), and deleting a
- * referenced face would destroy the only copy (#3404). A face that is both
- * replaced and at the quota limit is deleted before its replacement is PUT,
- * because the quota check counts before the write (non-atomic), so a
- * DELETE-then-PUT lets an at-limit layout still replace a face without
- * tripping the 507.
+ * referenced face would destroy the only copy (#3404). A desired face is PUT
+ * over its stored copy, never deleted first: a failed upload after a DELETE
+ * would lose the only copy (#3765). The server allows a replacement at the
+ * asset limit. Orphans are deleted before the uploads so an at-limit layout can
+ * swap one face for another.
  */
 async function reconcileServerAssets(
   layoutId: string,
@@ -548,10 +548,7 @@ async function reconcileServerAssets(
   // Desired on-disk identity per face: `${deviceId}/${face}`.
   const desired = new Set(diskFaces.map((f) => `${f.deviceId}/${f.face}`));
 
-  // On-disk faces not in the desired set are orphans to delete. A desired face
-  // is deleted first too (DELETE-then-PUT) to dodge the non-atomic 507 on an
-  // at-limit replace; deleteAsset treats a 404 as a no-op so a first write is
-  // unaffected.
+  // On-disk faces not in the desired set are orphans to delete.
   const onDisk = await listAssets(layoutId);
   for (const entry of onDisk) {
     const key = `${entry.deviceSlug}/${entry.face}`;
@@ -560,7 +557,6 @@ async function reconcileServerAssets(
     }
   }
   for (const f of diskFaces) {
-    await deleteAsset(layoutId, f.deviceId, f.face);
     await putAsset(layoutId, f.deviceId, f.face, f.blob, f.contentType);
   }
 }

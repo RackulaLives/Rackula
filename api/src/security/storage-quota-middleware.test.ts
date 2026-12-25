@@ -197,6 +197,20 @@ describe("createStorageQuotaMiddleware", () => {
       expect(body.message).toContain("Asset limit reached");
     });
 
+    it("allows replacing an existing asset at the limit", async () => {
+      const assetsDir = join(layoutDir, "assets", "dell-r640");
+      await mkdir(assetsDir, { recursive: true });
+      await writeFile(join(assetsDir, "front.png"), "fake");
+      await writeFile(join(assetsDir, "rear.png"), "fake");
+
+      const app = createTestApp({ maxLayouts: 5, maxAssetsPerLayout: 2 });
+      const res = await app.request(
+        "/assets/a1b2c3d4-e5f6-7890-abcd-ef1234567890/dell-r640/front",
+        { method: "PUT" },
+      );
+      expect(res.status).toBe(201);
+    });
+
     it("allows asset upload via /api/ prefix", async () => {
       const app = createTestApp({ maxLayouts: 5, maxAssetsPerLayout: 50 });
       const res = await app.request(
