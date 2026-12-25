@@ -203,6 +203,134 @@ jobs:
     with:
       version: ${{ needs.validate.outputs.tag }}
 
+  # DESKTOP: package the Electron app on each OS and smoke-test it. Nothing is
+  # published here. No gate or promote job may need this job: a desktop failure
+  # must never hold up the web, Docker or LXC release.
+  build-desktop:
+    name: "Build desktop app (${{ matrix.os }})"
+    needs: [validate]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version: "22"
+
+      - name: Build web app
+        run: |
+          npm ci
+          npm run build
+
+      # The desktop app bundles the API.
+      - name: Install API dependencies
+        working-directory: api
+        run: bun install --frozen-lockfile
+
+      - name: Build desktop app
+        working-directory: desktop
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          npm ci
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          npm run build
+
+      # The signing secrets are set on this step only, so that dependency
+      # install scripts cannot read them. If Apple's notary service hangs, the
+      # step timeout fails the job, which notify-failure reports.
+      - name: Package, sign and notarise (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 30
+        working-directory: desktop
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npx electron-builder --publish never -c.forceCodeSigning=true
+
+      # electron-builder only warns when it skips notarisation.
+      - name: Verify signature and notarisation (macOS)
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        run: |
+          app=release/mac-universal/Rackula.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          xcrun stapler validate "$app"
+
+      # Unsigned for now. To sign, add win.azureSignOptions to
+      # electron-builder.yml and set the credentials on this step only.
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        # env:
+        #   AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+        #   AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+        #   AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: npx electron-builder --publish never
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: npx electron-builder --publish never
+
+      - name: Check update manifests
+        working-directory: desktop
+        run: node scripts/check-release.mjs release
+
+      - name: Smoke test packaged app (macOS, Windows)
+        if: runner.os != 'Linux'
+        working-directory: desktop
+        run: npm run e2e
+
+      # Ubuntu 24.04 blocks the unprivileged user namespaces that Chromium's
+      # sandbox needs. Allow them rather than run the app with --no-sandbox.
+      - name: Smoke test packaged app (Linux)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          xvfb-run npm run e2e
+
+      # Kept for as long as GitHub allows a run to be re-run, because re-running
+      # one failed OS publishes it together with the others' earlier artifacts.
+      - name: Upload installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ matrix.os }}
+          path: |
+            desktop/release/*.dmg
+            desktop/release/*.zip
+            desktop/release/*.exe
+            desktop/release/*.AppImage
+            desktop/release/*.deb
+            desktop/release/*.blockmap
+            desktop/release/latest*.yml
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
   # GATE: bring the staged frontend image up under compose, assert it is healthy,
   # then a persistence round-trip against the persist image asserting /api/health.
   # No publish creds: packages:read only. Skipped only under the emergency override.
@@ -511,6 +639,68 @@ jobs:
         run: |
           gh release edit "$TAG" --prerelease=false --latest=true
 
+  # DESKTOP: publish the installers to RackulaLives/rackula-desktop, where the
+  # app looks for updates. Like the promote jobs it has no `if`, so a failed
+  # desktop build, a rejected approval or gate_override skips it.
+  publish-desktop:
+    name: "Publish desktop app"
+    needs: [validate, build-desktop, promote-github]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-*
+          path: installers
+          merge-multiple: true
+
+      - name: Publish release
+        working-directory: installers
+        env:
+          GH_TOKEN: ${{ secrets.DESKTOP_RELEASES_TOKEN }}
+          GH_REPO: RackulaLives/rackula-desktop
+          TAG: ${{ needs.validate.outputs.tag }}
+          NOTES_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ needs.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          for pattern in '*.dmg' '*.zip' '*.exe' '*.AppImage' '*.deb' latest.yml latest-mac.yml latest-linux.yml; do
+            if ! compgen -G "$pattern" > /dev/null; then
+              echo "::error::No $pattern in the build artifacts"
+              exit 1
+            fi
+          done
+
+          # A published release is complete, because publishing is the last step.
+          # Leave it alone: apps may be downloading it, or it was rolled back.
+          state="$(gh release list --limit 1000 --json tagName,isDraft \
+            | jq -r --arg tag "$TAG" 'map(select(.tagName == $tag))
+              | if length == 0 then "absent" elif all(.isDraft) then "draft" else "published" end')"
+          echo "Release $TAG in $GH_REPO: $state"
+          if [ "$state" = "published" ]; then
+            echo "::notice::$TAG is already published in $GH_REPO; nothing to do"
+            exit 0
+          fi
+
+          # Stay a draft until every file is uploaded, so that no app can see a
+          # half-uploaded release.
+          if [ "$state" = "absent" ]; then
+            gh release create "$TAG" --draft --title "$TAG" --notes "Release notes: $NOTES_URL"
+          fi
+          gh release upload "$TAG" ./* --clobber
+
+          # Apps update to the latest release, so publishing an older tag late
+          # must not take that mark from a newer one. sort -V compares numbers.
+          current="$(gh release list --limit 1000 --json tagName,isLatest \
+            | jq -r '.[] | select(.isLatest) | .tagName')"
+          newest="$(printf '%s\n' "$current" "$TAG" | sort -V | tail -n 1)"
+          latest=false
+          if [ "$newest" = "$TAG" ]; then latest=true; fi
+          echo "Current latest: ${current:-none}; publishing $TAG with --latest=$latest"
+          gh release edit "$TAG" --draft=false --latest="$latest"
+
   # Refresh the README media from the release that just went out. Fire and
   # forget: nothing depends on this job and it is not in notify-failure's needs.
   # The dispatched workflow raises its own alert if it fails. A failed dispatch
@@ -558,6 +748,8 @@ jobs:
         rescan-main,
         promote-prod,
         promote-github,
+        build-desktop,
+        publish-desktop,
       ]
     runs-on: ubuntu-latest
     timeout-minutes: 10
