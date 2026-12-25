@@ -12,14 +12,21 @@
  * DELETE /api/assets/:layoutId/:deviceSlug/:face - Delete asset image
  * (nginx strips /api prefix before forwarding to API)
  *
+ * A PUT or DELETE may carry X-Rackula-Updated-At: the layout revision the
+ * write belongs to (the updatedAt of the YAML that authorized it). When the
+ * layout's current revision differs, the write is from a stale save and is
+ * rejected with 409, so it cannot replace or delete faces a newer save wrote
+ * (#3730). A write without the header (older clients) is not checked.
+ *
  * Storage goes through the per-request driver (#2625): filesystem on self-host,
  * R2 on Workers. The magic-byte sniff is the shared chokepoint inside
  * driver.saveAsset (asset-validation.ts), so a spoofed Content-Type cannot pick
  * the stored format on either backend.
  */
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { LayoutIdSchema } from "../schemas/layout";
 import type { StorageVariables } from "../storage/driver";
+import { UPDATED_AT_HEADER } from "./layouts";
 import {
   isValidImageType,
   isValidDeviceSlug,
@@ -34,6 +41,22 @@ const assets = new Hono<{ Variables: StorageVariables }>();
 function isValidFace(face: string): face is "front" | "rear" {
   return face === "front" || face === "rear";
 }
+
+/**
+ * True when the request names a layout revision that is no longer current. A
+ * missing layout is not a conflict: the write then fails as it always has.
+ */
+async function isStaleRevision(
+  c: Context<{ Variables: StorageVariables }>,
+  layoutId: string,
+): Promise<boolean> {
+  const revision = c.req.header(UPDATED_AT_HEADER);
+  if (!revision) return false;
+  const layout = await c.get("storage").getLayout(layoutId);
+  return layout !== null && layout.updatedAt !== revision;
+}
+
+const STALE_REVISION_ERROR = "Layout changed since this save started";
 
 // List the on-disk asset faces for a layout. Drives the save-time set-diff
 // reconcile (#2530): the client diffs this against the layout's current custom
@@ -155,6 +178,13 @@ assets.put("/:layoutId/:deviceSlug/:face", async (c) => {
       return c.json({ error: "File too large. Maximum size is 5MB" }, 413);
     }
 
+    // Checked after the body is read, right before the write, so a save that
+    // lands during a slow upload is still caught. The check and the write are
+    // not one atomic step.
+    if (await isStaleRevision(c, layoutId)) {
+      return c.json({ error: STALE_REVISION_ERROR }, 409);
+    }
+
     await c
       .get("storage")
       .saveAsset(layoutId, deviceSlug, face, data, contentType);
@@ -212,6 +242,10 @@ assets.delete("/:layoutId/:deviceSlug/:face", async (c) => {
   }
 
   try {
+    if (await isStaleRevision(c, layoutId)) {
+      return c.json({ error: STALE_REVISION_ERROR }, 409);
+    }
+
     const deleted = await c
       .get("storage")
       .deleteAsset(layoutId, deviceSlug, face);

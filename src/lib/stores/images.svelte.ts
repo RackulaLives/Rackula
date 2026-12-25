@@ -4,7 +4,7 @@
  * Uses Svelte 5 runes for reactivity
  */
 
-import { SvelteMap } from "svelte/reactivity";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import type {
   ImageData,
   DeviceImageData,
@@ -21,6 +21,11 @@ let imageStoreInstance: ReturnType<typeof createImageStore> | null = null;
 function createImageStore() {
   // Internal state using SvelteMap for reactivity
   const images = new SvelteMap<string, DeviceImageData>();
+
+  // `${slug}/${face}` of device-type faces whose type was deleted. A server
+  // save deletes these from disk even when a new type reuses the slug, so the
+  // new type never inherits the old faces (#3730).
+  const removedTypeFaces = new SvelteSet<string>();
 
   // Computed count of all images
   const imageCount = $derived(() => {
@@ -40,6 +45,7 @@ function createImageStore() {
     face: "front" | "rear",
     data: ImageData,
   ): void {
+    removedTypeFaces.delete(`${deviceId}/${face}`);
     const existing = images.get(deviceId) ?? {};
     images.set(deviceId, {
       ...existing,
@@ -87,6 +93,26 @@ function createImageStore() {
    */
   function clearAllImages(): void {
     images.clear();
+    removedTypeFaces.clear();
+  }
+
+  /** Record that a device type was deleted, so its disk faces are removed. */
+  function markTypeImagesRemoved(
+    slug: string,
+    faces: readonly ("front" | "rear")[] = ["front", "rear"],
+  ): void {
+    for (const face of faces) removedTypeFaces.add(`${slug}/${face}`);
+  }
+
+  /** Undo {@link markTypeImagesRemoved} when the type deletion is undone. */
+  function unmarkTypeImagesRemoved(slug: string): void {
+    removedTypeFaces.delete(`${slug}/front`);
+    removedTypeFaces.delete(`${slug}/rear`);
+  }
+
+  /** `${slug}/${face}` of device-type faces removed with their type. */
+  function getRemovedTypeFaces(): ReadonlySet<string> {
+    return new Set(removedTypeFaces);
   }
 
   /**
@@ -201,6 +227,9 @@ function createImageStore() {
     removeDeviceImage,
     removeAllDeviceImages,
     clearAllImages,
+    markTypeImagesRemoved,
+    unmarkTypeImagesRemoved,
+    getRemovedTypeFaces,
     getAllImages,
     hasImage,
     getImageUrl,

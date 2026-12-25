@@ -13,7 +13,7 @@ import {
 } from "$lib/storage/manager.svelte";
 import { setApiAvailable } from "$lib/storage/availability.svelte";
 import { listSavedLayouts, loadSavedLayout } from "$lib/storage/api";
-import { resetToastStore } from "$lib/stores/toast.svelte";
+import { getToastStore, resetToastStore } from "$lib/stores/toast.svelte";
 import { resetImageStore } from "$lib/stores/images.svelte";
 import { createMultiLayoutArchive } from "$lib/utils/archive";
 import { SCHEMA_VERSION } from "$lib/schemas/migrations";
@@ -152,6 +152,66 @@ describe("handleExportAll", () => {
       expect(store.hasEverExported).toBe(false);
     });
 
+    // #3730: a face that could not be fetched is missing from the archive, so
+    // the copy must not be announced as complete.
+    it("warns when the archive is missing images that could not be read", async () => {
+      getLayoutStore().addRack("Rack", 42);
+      getLayoutStore().markClean();
+      mockedList.mockResolvedValue([
+        item("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "One"),
+      ]);
+      mockedLoad.mockResolvedValue({
+        ...loaded("One"),
+        failedImagesCount: 2,
+        missingImagesCount: 2,
+      });
+
+      const ok = await handleExportAll();
+
+      expect(ok).toBe(true);
+      const toasts = getToastStore().toasts;
+      expect(toasts.some((t) => t.type === "success")).toBe(false);
+      expect(
+        toasts.some((t) => t.type === "warning" && /2 images/.test(t.message)),
+      ).toBe(true);
+    });
+
+    it("warns that images could not be checked when a layout's asset listing failed", async () => {
+      getLayoutStore().addRack("Rack", 42);
+      getLayoutStore().markClean();
+      mockedList.mockResolvedValue([
+        item("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "One"),
+      ]);
+      mockedLoad.mockResolvedValue({
+        ...loaded("One"),
+        failedImagesCount: 1,
+        listingFailed: true,
+      });
+
+      await handleExportAll();
+
+      const toasts = getToastStore().toasts;
+      expect(toasts.some((t) => t.type === "success")).toBe(false);
+      const warning = toasts.find((t) => t.type === "warning");
+      expect(warning?.message).toMatch(/couldn't be checked/);
+      expect(warning?.message).not.toMatch(/\d+ images? couldn't be read/);
+    });
+
+    it("does not warn when a failed read fell back to an embedded image", async () => {
+      getLayoutStore().addRack("Rack", 42);
+      getLayoutStore().markClean();
+      mockedList.mockResolvedValue([
+        item("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "One"),
+      ]);
+      mockedLoad.mockResolvedValue({ ...loaded("One"), failedImagesCount: 1 });
+
+      await handleExportAll();
+
+      const toasts = getToastStore().toasts;
+      expect(toasts.some((t) => t.type === "warning")).toBe(false);
+      expect(toasts.some((t) => t.type === "success")).toBe(true);
+    });
+
     it("does nothing when the server has no exportable layouts", async () => {
       getLayoutStore().addRack("Rack", 42);
       mockedList.mockResolvedValue([]);
@@ -198,6 +258,8 @@ function loaded(name: string) {
     images: new Map() as ImageStoreMap,
     failedImagesCount: 0,
     failedKeys: [] as string[],
+    missingImagesCount: 0,
+    listingFailed: false,
     updatedAt: "2026-06-14T00:00:00.000Z",
   };
 }

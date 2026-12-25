@@ -28,11 +28,46 @@ import {
   isPlacementKey,
 } from "$lib/utils/placement-key";
 import { persistenceDebug } from "$lib/utils/debug";
+import type { ImageData } from "$lib/types/images";
 
 const log = persistenceDebug.api;
 
 /** Default timeout for asset requests (10 seconds), matching the layout API. */
 const ASSET_TIMEOUT_MS = 10_000;
+
+/**
+ * Header naming the layout revision (the YAML updatedAt) an asset write belongs
+ * to. The server rejects the write with 409 when the layout has moved on, so a
+ * stale save cannot replace or delete a newer save's faces (#3730).
+ */
+const REVISION_HEADER = "X-Rackula-Updated-At";
+
+/** Request headers for an asset write, with the revision guard when known. */
+function writeHeaders(
+  revision: string | null | undefined,
+  extra: Record<string, string> = {},
+): Record<string, string> {
+  return revision ? { ...extra, [REVISION_HEADER]: revision } : extra;
+}
+
+/**
+ * Image-store entries whose exact bytes are known to be on the server: loaded
+ * from disk, or written by a save. Keyed by entry identity, since a replaced
+ * face gets a new entry. The save only stops embedding a face in the YAML once
+ * its current entry is here, so a replacement is never stripped before its new
+ * bytes are written (#3730).
+ */
+const imagesOnDisk = new WeakSet<ImageData>();
+
+/** Record that an image-store entry's bytes are stored on the server. */
+export function markImageOnDisk(image: ImageData): void {
+  imagesOnDisk.add(image);
+}
+
+/** True when an image-store entry's bytes are known to be on the server. */
+export function isImageOnDisk(image: ImageData): boolean {
+  return imagesOnDisk.has(image);
+}
 
 /** A persisted asset is stored per physical face; "both" is not an on-disk face. */
 export type AssetFace = "front" | "rear";
@@ -177,7 +212,8 @@ async function errorMessage(response: Response): Promise<string> {
  * anything else) and the 5MB size limit client-side, so a doomed PUT is never
  * issued. The server is the backstop: it re-validates the type, the 5MB body
  * limit (413), and the per-layout asset quota (507). Those server statuses
- * surface as typed {@link PersistenceError}s.
+ * surface as typed {@link PersistenceError}s, as does a 409 when `revision` is
+ * no longer the layout's current revision.
  */
 export async function putAsset(
   layoutId: string,
@@ -185,6 +221,7 @@ export async function putAsset(
   face: AssetFace,
   blob: Blob,
   contentType: string,
+  revision?: string | null,
 ): Promise<void> {
   if (!isApiAvailable()) {
     throw new PersistenceError("API not available");
@@ -211,7 +248,7 @@ export async function putAsset(
 
   const response = await fetch(url, {
     method: "PUT",
-    headers: { "Content-Type": contentType },
+    headers: writeHeaders(revision, { "Content-Type": contentType }),
     body: blob,
     signal: AbortSignal.timeout(ASSET_TIMEOUT_MS),
   });
@@ -259,12 +296,13 @@ export async function getAssetBlob(
  * Idempotent: a 404 means the face is already absent, which is the desired end
  * state for a reconcile, so it resolves as a successful no-op rather than
  * failing the save. A concurrent delete or a stale listing must not abort the
- * reconcile loop.
+ * reconcile loop. A stale `revision` rejects with a 409 {@link PersistenceError}.
  */
 export async function deleteAsset(
   layoutId: string,
   deviceId: string,
   face: AssetFace,
+  revision?: string | null,
 ): Promise<void> {
   if (!isApiAvailable()) {
     throw new PersistenceError("API not available");
@@ -275,6 +313,7 @@ export async function deleteAsset(
 
   const response = await fetch(url, {
     method: "DELETE",
+    headers: writeHeaders(revision),
     signal: AbortSignal.timeout(ASSET_TIMEOUT_MS),
   });
 

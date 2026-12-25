@@ -31,6 +31,7 @@ const mockImageStore = {
   getDeviceImage: vi.fn(),
   hasImage: vi.fn(),
   loadBundledImages: vi.fn(),
+  getRemovedTypeFaces: vi.fn(),
 };
 
 // Mock the dependencies
@@ -93,6 +94,7 @@ describe("load-pipeline", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    mockImageStore.getRemovedTypeFaces.mockReturnValue(new Set());
     resetLayoutStore();
     resetToastStore();
     vi.mocked(yieldToMain).mockResolvedValue(undefined);
@@ -372,6 +374,30 @@ describe("load-pipeline", () => {
         expect.objectContaining({
           message: "Layout loaded with 1 image that couldn't be read",
         }),
+      );
+    });
+
+    // #3730: a type deleted and re-created under the same slug while the fetch
+    // was in flight must not pick up the old type's faces.
+    it("skips a fetched device-type face whose type was deleted", async () => {
+      const front = { dataUrl: "data:image/png;base64,AA==", filename: "f" };
+      vi.mocked(eagerFetchServerImages).mockResolvedValue({
+        images: new Map([["test-device", { front }]]),
+        failedImagesCount: 0,
+        failedKeys: [],
+      });
+      mockImageStore.getRemovedTypeFaces.mockReturnValue(
+        new Set(["test-device/front"]),
+      );
+      const layout = layoutWithImage();
+      layoutStore.loadLayout(layout);
+
+      await loadWorkingCopyServerImages(layout);
+
+      expect(mockImageStore.setDeviceImage).not.toHaveBeenCalledWith(
+        "test-device",
+        "front",
+        front,
       );
     });
 

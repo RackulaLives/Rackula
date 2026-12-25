@@ -199,15 +199,18 @@ export async function loadWorkingCopyServerImages(
     // in the layout; it has no per-face reference to check.
     const currentTypeSlugs = new Set(current.device_types.map((dt) => dt.slug));
     const imageStore = getImageStore();
+    const removedTypeFaces = imageStore.getRemovedTypeFaces();
     for (const [key, deviceImages] of images) {
       const device = currentDevices.get(key);
       const isCurrentType = currentTypeSlugs.has(key);
       // Keep a face the user set during the fetch. A bundled default on the
       // same slug is not the user's, so a fetched type face replaces it, as a
-      // server load does.
+      // server load does. A type deleted during the fetch keeps none of its old
+      // faces, even if a new type now has its slug (#3730).
       const isFree = (face: "front" | "rear") =>
-        !imageStore.hasImage(key, face) ||
-        (isCurrentType && imageStore.getDeviceImage(key, face)?.isBundled);
+        !(isCurrentType && removedTypeFaces.has(`${key}/${face}`)) &&
+        (!imageStore.hasImage(key, face) ||
+          (isCurrentType && imageStore.getDeviceImage(key, face)?.isBundled));
       if (
         deviceImages.front &&
         (device?.front_image || isCurrentType) &&

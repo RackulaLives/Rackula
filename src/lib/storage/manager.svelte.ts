@@ -460,8 +460,14 @@ export async function handleSaveToServer(isManual = false): Promise<boolean> {
     }
     const snapshot = structuredClone($state.snapshot(layoutStore.layout));
     const imagesSnapshot = getImageStore().getUserImages();
+    const removedTypeFacesSnapshot = getImageStore().getRemovedTypeFaces();
     const result = await trackInFlightSave(
-      saveLayoutToServer(snapshot, imagesSnapshot, getServerBaseUpdatedAt()),
+      saveLayoutToServer(
+        snapshot,
+        imagesSnapshot,
+        getServerBaseUpdatedAt(),
+        removedTypeFacesSnapshot,
+      ),
     );
     finalizeSuccessfulSave(
       scheduleId === _serverSaveScheduleId,
@@ -622,10 +628,18 @@ async function exportAllServer(): Promise<boolean> {
       return false;
     }
     // Load layouts concurrently: each is an independent GET, so serializing
-    // them makes export time grow linearly with the library size.
+    // them makes export time grow linearly with the library size. Count the
+    // images the archive is missing: a failed disk read whose embedded copy
+    // made it in is not missing (#3730). A layout whose asset listing failed
+    // has an unknown number missing, so it is reported separately.
+    let missingImages = 0;
+    let uncheckedLayouts = 0;
     const entries: LayoutArchiveEntry[] = await Promise.all(
       valid.map(async (item) => {
-        const { layout, images } = await loadSavedLayout(item.id);
+        const { layout, images, missingImagesCount, listingFailed } =
+          await loadSavedLayout(item.id);
+        missingImages += missingImagesCount;
+        if (listingFailed) uncheckedLayouts++;
         return {
           layout,
           images,
@@ -641,11 +655,27 @@ async function exportAllServer(): Promise<boolean> {
     if (!saved) return false;
     // Portable-copy framing: never the backup boundary, so chip state is left
     // untouched.
-    toastStore.showToast(
-      `Exported a copy of ${entries.length} layout${entries.length > 1 ? "s" : ""}`,
-      "success",
-      3000,
-    );
+    const exported = `Exported a copy of ${entries.length} layout${entries.length > 1 ? "s" : ""}`;
+    const problems: string[] = [];
+    if (missingImages > 0) {
+      problems.push(
+        `${missingImages} image${missingImages > 1 ? "s" : ""} couldn't be read and ${missingImages > 1 ? "are" : "is"} missing from it`,
+      );
+    }
+    if (uncheckedLayouts > 0) {
+      problems.push(
+        `images for ${uncheckedLayouts} layout${uncheckedLayouts > 1 ? "s" : ""} couldn't be checked and may be missing`,
+      );
+    }
+    if (problems.length > 0) {
+      toastStore.showToast(
+        `${exported}, but ${problems.join("; ")}`,
+        "warning",
+        0,
+      );
+    } else {
+      toastStore.showToast(exported, "success", 3000);
+    }
     return true;
   } catch (error) {
     return reportExportAllFailure(error);
@@ -851,6 +881,7 @@ export function initPersistenceEffects(): void {
     const abandonGeneration = _abandonGeneration;
     const snapshot = structuredClone($state.snapshot(layout));
     const imagesSnapshot = getImageStore().getUserImages();
+    const removedTypeFacesSnapshot = getImageStore().getRemovedTypeFaces();
     _serverSavePending = true;
     serverSaveTimer = setTimeout(async () => {
       // Clear pending state before the await: a stale continuation must not
@@ -865,6 +896,7 @@ export function initPersistenceEffects(): void {
             snapshot,
             imagesSnapshot,
             getServerBaseUpdatedAt(),
+            removedTypeFacesSnapshot,
           ),
         );
         // Only clear dirty/session state if no newer save was scheduled while

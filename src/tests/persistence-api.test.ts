@@ -7,6 +7,7 @@ import {
   uploadSnapshot,
 } from "$lib/storage/api";
 import { setApiAvailable } from "$lib/storage/availability.svelte";
+import { isImageOnDisk } from "$lib/storage/assets-api";
 import { serializeLayoutToYaml } from "$lib/utils/yaml";
 import { createMultiLayoutArchive } from "$lib/utils/archive";
 import { placementKey } from "$lib/utils/placement-key";
@@ -14,6 +15,7 @@ import {
   createTestLayout,
   createTestRack,
   createTestDevice,
+  createTestDeviceType,
 } from "./factories";
 
 describe("checkApiHealth", () => {
@@ -400,6 +402,86 @@ describe("loadSavedLayout server-mode image eager-fetch", () => {
     window.__RACKULA_CONFIG__ = originalConfig;
   });
 
+  /** The server layout YAML with `front` embedded for the placed device. */
+  async function serverLayoutYamlEmbedding(front: string): Promise<string> {
+    const layout = createTestLayout({
+      metadata: { id: UUID },
+      racks: [
+        createTestRack({
+          devices: [
+            createTestDevice({
+              id: DEVICE_ID,
+              front_image: `${DEVICE_ID}.front.png`,
+            }),
+          ],
+        }),
+      ],
+    });
+    return serializeLayoutToYaml(layout, {
+      [placementKey(UUID, DEVICE_ID)]: { front },
+    });
+  }
+
+  // #3730: a save keeps a replaced face embedded until its new bytes are on
+  // disk, so the embed is the newer copy and must win over the disk face.
+  it("loads a pending embedded replacement instead of the older disk face", async () => {
+    const embeddedUrl = `data:image/jpeg;base64,${btoa(
+      String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10),
+    )}`;
+    const fetchMock = routedFetch(await serverLayoutYamlEmbedding(embeddedUrl));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { images } = await loadSavedLayout(UUID);
+
+    expect(images.get(placementKey(UUID, DEVICE_ID))?.front?.dataUrl).toBe(
+      embeddedUrl,
+    );
+    expect(
+      fetchMock.mock.calls.some(([url]) =>
+        String(url).includes(`/${DEVICE_ID}/front`),
+      ),
+    ).toBe(false);
+  });
+
+  // A valid sibling face must not hide a missing one: the type's rear embed
+  // decodes, its front embed does not, and there is no front on disk.
+  it("counts a missing face even when its sibling face loaded", async () => {
+    const layout = createTestLayout({
+      metadata: { id: UUID },
+      device_types: [createTestDeviceType("custom-type")],
+    });
+    const yaml = await serializeLayoutToYaml(layout, {
+      "custom-type": {
+        front: "data:image/png;base64,AAAA",
+        rear: `data:image/png;base64,${btoa(String.fromCharCode(...PNG_BYTES))}`,
+      },
+    });
+    vi.stubGlobal("fetch", routedFetch(yaml, { failAsset: true }));
+
+    const { images, missingImagesCount } = await loadSavedLayout(UUID);
+
+    expect(images.get("custom-type")?.rear).toBeDefined();
+    expect(missingImagesCount).toBe(1);
+  });
+
+  it("does not count an undecodable embed that loaded from disk as missing", async () => {
+    vi.stubGlobal(
+      "fetch",
+      routedFetch(
+        await serverLayoutYamlEmbedding("data:image/png;base64,AAAA"),
+      ),
+    );
+
+    const { images, failedImagesCount, missingImagesCount } =
+      await loadSavedLayout(UUID);
+
+    expect(
+      images.get(placementKey(UUID, DEVICE_ID))?.front?.blob,
+    ).toBeInstanceOf(Blob);
+    expect(failedImagesCount).toBeGreaterThan(0);
+    expect(missingImagesCount).toBe(0);
+  });
+
   it("eager-fetches each custom face to a blob-bearing store entry keyed by placement key", async () => {
     const yaml = await serverLayoutYaml();
     vi.stubGlobal("fetch", routedFetch(yaml));
@@ -412,6 +494,18 @@ describe("loadSavedLayout server-mode image eager-fetch", () => {
     expect(entry?.front?.blob).toBeInstanceOf(Blob);
     expect(failedKeys).toEqual([]);
     expect(failedImagesCount).toBe(0);
+  });
+
+  // #3730: a face loaded from disk is known to be stored, so the next save can
+  // leave it out of the YAML.
+  it("records each eager-fetched face as stored on disk", async () => {
+    const yaml = await serverLayoutYaml();
+    vi.stubGlobal("fetch", routedFetch(yaml));
+
+    const { images } = await loadSavedLayout(UUID);
+
+    const front = images.get(placementKey(UUID, DEVICE_ID))?.front;
+    expect(front && isImageOnDisk(front)).toBe(true);
   });
 
   it("gives each eager-fetched face a dataUrl so the server YAML encoder round-trips it", async () => {
@@ -468,6 +562,105 @@ describe("loadSavedLayout server-mode image eager-fetch", () => {
     expect(images.get(key)?.front?.blob).toBeUndefined();
     expect(failedKeys).toContain(key);
     expect(failedImagesCount).toBeGreaterThan(0);
+  });
+
+  // #3730: a snapshot taken after migration carries face references but no
+  // embedded bytes, so restore must hydrate from the current asset store.
+  it("hydrates a restored snapshot's faces from the current asset store", async () => {
+    const yaml = await serverLayoutYaml();
+    vi.stubGlobal("fetch", routedFetch(yaml));
+
+    const { images, failedImagesCount } = await loadSnapshot(
+      UUID,
+      "my-layout~20260615-143005.yaml",
+    );
+
+    expect(
+      images.get(placementKey(UUID, DEVICE_ID))?.front?.blob,
+    ).toBeInstanceOf(Blob);
+    expect(failedImagesCount).toBe(0);
+  });
+
+  it("keeps a restored snapshot's own embedded face instead of the live one", async () => {
+    const layout = createTestLayout({
+      metadata: { id: UUID },
+      racks: [
+        createTestRack({
+          devices: [
+            createTestDevice({ id: DEVICE_ID, front_image: "front.png" }),
+          ],
+        }),
+      ],
+    });
+    const embeddedUrl = `data:image/jpeg;base64,${btoa(
+      String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10),
+    )}`;
+    const { encodeUserImagesToYaml } =
+      await import("$lib/utils/image-encoding");
+    const { serialized } = encodeUserImagesToYaml(
+      new Map([
+        [
+          placementKey(UUID, DEVICE_ID),
+          { front: { dataUrl: embeddedUrl, filename: "front.jpg" } },
+        ],
+      ]),
+    );
+    const fetchMock = routedFetch(
+      await serializeLayoutToYaml(layout, serialized),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { images } = await loadSnapshot(
+      UUID,
+      "my-layout~20260615-143005.yaml",
+    );
+
+    expect(images.get(placementKey(UUID, DEVICE_ID))?.front?.dataUrl).toBe(
+      embeddedUrl,
+    );
+    expect(
+      fetchMock.mock.calls.some(([url]) =>
+        String(url).includes(`/${DEVICE_ID}/`),
+      ),
+    ).toBe(false);
+  });
+
+  it("skips live asset reads when the snapshot names another layout, and warns", async () => {
+    const OTHER = "22222222-2222-4222-8222-222222222222";
+    const layout = createTestLayout({
+      metadata: { id: OTHER },
+      racks: [
+        createTestRack({
+          devices: [
+            createTestDevice({ id: DEVICE_ID, front_image: "front.png" }),
+          ],
+        }),
+      ],
+    });
+    const fetchMock = routedFetch(await serializeLayoutToYaml(layout, ""));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { failedImagesCount } = await loadSnapshot(
+      UUID,
+      "my-layout~20260615-143005.yaml",
+    );
+
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes("/assets/")),
+    ).toBe(false);
+    expect(failedImagesCount).toBeGreaterThan(0);
+  });
+
+  it("reports a restored snapshot's faces that are gone from the asset store", async () => {
+    const yaml = await serverLayoutYaml();
+    vi.stubGlobal("fetch", routedFetch(yaml, { failAsset: true }));
+
+    const { failedKeys } = await loadSnapshot(
+      UUID,
+      "my-layout~20260615-143005.yaml",
+    );
+
+    expect(failedKeys).toContain(placementKey(UUID, DEVICE_ID));
   });
 });
 

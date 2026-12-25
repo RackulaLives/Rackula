@@ -16,8 +16,11 @@ import {
   deviceKeyForWire,
   deviceTypeKeyForWire,
   type AssetFace,
+  type AssetListItem,
+  isImageOnDisk,
+  markImageOnDisk,
 } from "./assets-api";
-import { isPlacementKey } from "$lib/utils/placement-key";
+import { isPlacementKey, placementKey } from "$lib/utils/placement-key";
 import type { Layout } from "$lib/types";
 import type {
   ImageStoreMap,
@@ -27,6 +30,7 @@ import type {
 import {
   serializeLayoutToYaml,
   parseLayoutYamlWithImages,
+  parseYaml,
 } from "$lib/utils/yaml";
 import {
   encodeUserImagesToYaml,
@@ -321,6 +325,10 @@ export async function loadSavedLayout(uuid: string): Promise<{
   images: ImageStoreMap;
   failedImagesCount: number;
   failedKeys: string[];
+  /** Images the result lacks after any embedded fallback (#3730). */
+  missingImagesCount: number;
+  /** The asset listing failed, so device-type faces could not be checked. */
+  listingFailed: boolean;
   updatedAt: string | null;
 }> {
   log("loadSavedLayout: uuid=%s", uuid);
@@ -384,19 +392,43 @@ export async function loadSavedLayout(uuid: string): Promise<{
 
   // Server mode only: eager-fetch each placed device's custom faces from disk
   // as blobs, so render and export reuse the existing blob path. A migrated
-  // layout carries face references but no embedded images; a not-yet-migrated
-  // one keeps its decoded embedded bytes (merged under the same keys), so it
-  // displays and then migrates on the next save (#2531). Browser/file/snapshot
-  // loads never reach here and stay on the embedded-image decode unchanged.
+  // layout carries face references but no embedded images and loads entirely
+  // from disk. A face the YAML still embeds keeps its embedded bytes and is not
+  // fetched: under the #3730 save path an embed alongside a disk copy means the
+  // face is pending (a replacement not yet confirmed on disk), and a legacy
+  // embed's disk copy was written from those same bytes. The next save writes
+  // the face to disk and then stops embedding it (#2531, #3730).
+  // Browser/file/snapshot loads never reach here and keep the embedded decode.
   if (getStorageMode() === "server") {
     const layoutId = layout.metadata?.id ?? uuid;
-    const { images, failedImagesCount, failedKeys } =
-      await eagerFetchServerImages(layout, layoutId, parsed.images);
+    const {
+      images,
+      failedImagesCount,
+      failedKeys,
+      missingFaces,
+      listingFailed,
+    } = await eagerFetchServerImages(layout, layoutId, parsed.images, {
+      preferBase: true,
+    });
+    // Missing faces come from the merged result, per face: fetch misses with
+    // no embedded copy, plus embeds that failed to decode and did not load
+    // from disk either. A valid sibling face never hides a missing one.
+    const missing = new Set(missingFaces);
+    for (const faceKey of await undecodedFaces(
+      yamlContent,
+      parsed.images,
+      parsed.failedKeys,
+    )) {
+      const [key, face] = splitFaceKey(faceKey);
+      if (!images.get(key)?.[face]) missing.add(faceKey);
+    }
     return {
       layout,
       images,
       failedImagesCount: parsed.failedImagesCount + failedImagesCount,
       failedKeys: [...parsed.failedKeys, ...failedKeys],
+      missingImagesCount: missing.size,
+      listingFailed,
       updatedAt,
     };
   }
@@ -406,8 +438,48 @@ export async function loadSavedLayout(uuid: string): Promise<{
     images: parsed.images,
     failedImagesCount: parsed.failedImagesCount,
     failedKeys: parsed.failedKeys,
+    missingImagesCount: parsed.failedImagesCount,
+    listingFailed: false,
     updatedAt,
   };
+}
+
+/**
+ * `${key}/${face}` of embedded faces that failed to decode. The decoder only
+ * reports keys, so the YAML's raw `images` block is read again to tell which
+ * face of a key failed. Only runs when something failed to decode.
+ */
+async function undecodedFaces(
+  yamlContent: string,
+  decoded: ImageStoreMap,
+  failedKeys: string[],
+): Promise<string[]> {
+  if (failedKeys.length === 0) return [];
+  let raw: unknown;
+  try {
+    raw = (await parseYaml<{ images?: unknown }>(yamlContent))?.images;
+  } catch {
+    return [];
+  }
+  if (!raw || typeof raw !== "object") return [];
+  const faces: string[] = [];
+  for (const key of new Set(failedKeys)) {
+    if (!Object.hasOwn(raw, key)) continue;
+    const record: unknown = (raw as Record<string, unknown>)[key];
+    if (!record || typeof record !== "object") continue;
+    for (const face of DISK_FACES) {
+      if (Object.hasOwn(record, face) && !decoded.get(key)?.[face]) {
+        faces.push(`${key}/${face}`);
+      }
+    }
+  }
+  return faces;
+}
+
+/** Split a `${key}/${face}` string; keys never contain "/". */
+function splitFaceKey(faceKey: string): [string, AssetFace] {
+  const slash = faceKey.lastIndexOf("/");
+  return [faceKey.slice(0, slash), faceKey.slice(slash + 1) as AssetFace];
 }
 
 /** The two physical faces written to disk; "both" is never an on-disk face. */
@@ -419,6 +491,12 @@ interface DiskFace {
   face: AssetFace;
   blob: Blob;
   contentType: SupportedImageFormat;
+}
+
+/** A disk face plus the image-store entry it came from, for re-embedding. */
+interface PendingDiskFace extends DiskFace {
+  key: string;
+  image: ImageData;
 }
 
 /**
@@ -475,12 +553,17 @@ function resolveDiskFace(
 /**
  * Every `${deviceId}/${face}` the layout's placed devices reference, plus both
  * faces of every device type in the layout that is stored on disk. A
- * device-type face carries no reference of its own, and its image can only be
- * removed by deleting the type, so it stays on disk for as long as the type is
- * in the layout. A type whose slug is not wire-safe stays embedded and has no
- * folder, so it must not mark a placed device's folder as referenced.
+ * device-type face carries no reference of its own, so it stays on disk for as
+ * long as the type is in the layout, unless the type was removed this session
+ * (`removedTypeFaces`): a type deleted and re-created under the same slug must
+ * not inherit the old type's faces (#3730). A type whose slug is not wire-safe
+ * stays embedded and has no folder, so it must not mark a placed device's
+ * folder as referenced.
  */
-function referencedDiskFaces(layout: Layout): Set<string> {
+function referencedDiskFaces(
+  layout: Layout,
+  removedTypeFaces: ReadonlySet<string>,
+): Set<string> {
   const referenced = new Set<string>();
   for (const device of layout.racks.flatMap((rack) => rack.devices)) {
     if (device.front_image) referenced.add(`${device.id}/front`);
@@ -489,7 +572,10 @@ function referencedDiskFaces(layout: Layout): Set<string> {
   for (const deviceType of layout.device_types) {
     const deviceId = diskTypeIdFor(deviceType.slug);
     if (deviceId === null) continue;
-    for (const face of DISK_FACES) referenced.add(`${deviceId}/${face}`);
+    for (const face of DISK_FACES) {
+      const key = `${deviceId}/${face}`;
+      if (!removedTypeFaces.has(key)) referenced.add(key);
+    }
   }
   return referenced;
 }
@@ -521,47 +607,139 @@ function diskDeviceIdFor(
 }
 
 /**
- * Reconcile a server-mode layout's user images to disk via the asset API.
- *
- * Runs after the YAML PUT (which creates the layout folder the asset writes
- * need). Returns nothing; any failed PUT/DELETE throws so the caller's save
- * never reaches a clean state and the layout stays dirty for the next autosave
- * retry (the originating #1426 bug was flipping to "saved" before images
- * persisted).
+ * Finish a server-mode save's asset reconcile after the YAML PUT.
  *
  * Set-diff: the desired set is the layout's current user faces; the on-disk set
- * is `GET /assets/:layoutId`. Faces on disk but not desired are deleted (removed
- * faces/devices and crash-leaked orphans), unless the layout still references
- * them: the in-memory image set can lag the layout (a face whose eager fetch
- * failed, or a working copy restored without images), and deleting a
- * referenced face would destroy the only copy (#3404). A face that is both
- * replaced and at the quota limit is deleted before its replacement is PUT,
- * because the quota check counts before the write (non-atomic), so a
- * DELETE-then-PUT lets an at-limit layout still replace a face without
- * tripping the 507.
+ * is the listing taken before the YAML PUT. Faces on disk but not desired are
+ * deleted (removed faces/devices and crash-leaked orphans), unless the layout
+ * still references them: the in-memory image set can lag the layout (a face
+ * whose eager fetch failed, or a working copy restored without images), and
+ * deleting a referenced face would destroy the only copy (#3404). Removed faces
+ * are freed before the uploads, so an at-limit layout can swap one face for
+ * another without tripping the 507.
+ *
+ * Every desired face is then PUT in place: the server writes atomically and
+ * does not count a replacement against the asset limit, so an existing face is
+ * never deleted to make room for its replacement and survives a failed upload
+ * (#3730). Every write carries the revision this save's YAML PUT returned, so
+ * if a newer save lands first the server refuses it (409) and the save rejects
+ * rather than replacing or deleting the newer save's faces. A face written
+ * successfully is recorded as on disk, so the next save can stop embedding it.
+ * Any failure throws so the caller's save
+ * never reaches a clean state and the layout stays dirty for the next autosave
+ * retry (#1426).
  */
-async function reconcileServerAssets(
+async function reconcileAfterYaml(
   layoutId: string,
-  diskFaces: DiskFace[],
+  diskFaces: PendingDiskFace[],
+  onDisk: AssetListItem[],
   referencedFaces: Set<string>,
+  revision: string,
 ): Promise<void> {
-  // Desired on-disk identity per face: `${deviceId}/${face}`.
   const desired = new Set(diskFaces.map((f) => `${f.deviceId}/${f.face}`));
-
-  // On-disk faces not in the desired set are orphans to delete. A desired face
-  // is deleted first too (DELETE-then-PUT) to dodge the non-atomic 507 on an
-  // at-limit replace; deleteAsset treats a 404 as a no-op so a first write is
-  // unaffected.
-  const onDisk = await listAssets(layoutId);
   for (const entry of onDisk) {
     const key = `${entry.deviceSlug}/${entry.face}`;
     if (!desired.has(key) && !referencedFaces.has(key)) {
-      await deleteAsset(layoutId, entry.deviceSlug, entry.face);
+      await deleteAsset(layoutId, entry.deviceSlug, entry.face, revision);
     }
   }
   for (const f of diskFaces) {
-    await deleteAsset(layoutId, f.deviceId, f.face);
-    await putAsset(layoutId, f.deviceId, f.face, f.blob, f.contentType);
+    await putAsset(
+      layoutId,
+      f.deviceId,
+      f.face,
+      f.blob,
+      f.contentType,
+      revision,
+    );
+    markImageOnDisk(f.image);
+  }
+}
+
+/**
+ * Serialize the YAML for a server-mode save. A disk face the asset listing does
+ * not show yet stays embedded, so the stored YAML only stops carrying a face
+ * once it is on disk (#3730); the next save strips it. When embedding those
+ * faces would push the YAML past the layout size cap, they are left out (the
+ * pre-#3730 behaviour) so an image-heavy layout can still save (#2530).
+ */
+async function serializeServerYaml(
+  layout: Layout,
+  retainedImages: ImageStoreMap,
+  unconfirmed: PendingDiskFace[],
+): Promise<{ yaml: string; omitted: PendingDiskFace[] }> {
+  const embedded: ImageStoreMap = new Map(retainedImages);
+  for (const f of unconfirmed) {
+    embedded.set(f.key, { ...embedded.get(f.key), [f.face]: f.image });
+  }
+  const withPending = await serializeLayoutToYaml(
+    layout,
+    encodeUserImagesToYaml(embedded).serialized,
+  );
+  if (
+    unconfirmed.length === 0 ||
+    new TextEncoder().encode(withPending).length <= MAX_LAYOUT_RESPONSE_BYTES
+  ) {
+    return { yaml: withPending, omitted: [] };
+  }
+  log("saveLayoutToServer: pending faces exceed the size cap, not embedding");
+  return {
+    yaml: await serializeLayoutToYaml(
+      layout,
+      encodeUserImagesToYaml(retainedImages).serialized,
+    ),
+    omitted: unconfirmed,
+  };
+}
+
+/**
+ * Statuses on which an early upload is skipped rather than failing the save:
+ * the layout does not exist yet (404, the YAML PUT creates it), the base is
+ * stale (409, the YAML PUT still wins), or the layout is at its asset limit
+ * until orphans are freed after the YAML PUT (507).
+ */
+const EARLY_UPLOAD_SKIP_STATUSES: ReadonlySet<number> = new Set([
+  404, 409, 507,
+]);
+
+/**
+ * Upload size-cap-omitted faces at paths not yet on disk before the YAML PUT,
+ * guarded by the save's base revision, so the committed YAML, which cannot
+ * embed them, never leaves them without a copy. A new path is not referenced
+ * by the last committed YAML, so this never changes what it shows. Any other
+ * failure throws before the YAML PUT and the layout stays dirty (#3730).
+ *
+ * Skipped entirely with no base revision (the write would be unguarded) or no
+ * listing (an existing path could not be told apart from a new one). The
+ * post-YAML writes re-upload every face under the committed revision either
+ * way, since another save may have written different bytes to the same path.
+ */
+async function uploadNewOmittedFaces(
+  layoutId: string,
+  omitted: PendingDiskFace[],
+  stored: ReadonlySet<string> | null,
+  baseRevision: string | null,
+): Promise<void> {
+  if (!baseRevision || stored === null) return;
+  for (const f of omitted) {
+    if (stored.has(`${f.deviceId}/${f.face}`)) continue;
+    try {
+      await putAsset(
+        layoutId,
+        f.deviceId,
+        f.face,
+        f.blob,
+        f.contentType,
+        baseRevision,
+      );
+    } catch (error) {
+      const status =
+        error instanceof PersistenceError ? error.statusCode : undefined;
+      if (status === undefined || !EARLY_UPLOAD_SKIP_STATUSES.has(status)) {
+        throw error;
+      }
+      log("saveLayoutToServer: early upload of %s skipped (%d)", f.key, status);
+    }
   }
 }
 
@@ -569,12 +747,16 @@ async function reconcileServerAssets(
  * Save a layout (create or update)
  * Uses the UUID from layout metadata for routing
  * @param layout - The layout to save (must have metadata.id for existing layouts)
+ * @param removedTypeFaces - `${slug}/${face}` of device-type faces removed this
+ *   session (the type was deleted), deleted from disk even if a type with the
+ *   same slug is back in the layout
  * @returns The saved layout UUID
  */
 export async function saveLayoutToServer(
   layout: Layout,
   userImages: ImageStoreMap,
   lastKnownUpdatedAt: string | null = null,
+  removedTypeFaces: ReadonlySet<string> = new Set(),
 ): Promise<SaveLayoutResult> {
   log("saveLayoutToServer: name=%s", layout.name);
 
@@ -609,7 +791,7 @@ export async function saveLayoutToServer(
   // to disk and stays embedded so a malformed migrate payload is never lost.
   // Browser-mode callers (none today) keep the full embed.
   const isServerMode = getStorageMode() === "server";
-  const diskFaces: DiskFace[] = [];
+  const diskFaces: PendingDiskFace[] = [];
   const retainedImages: ImageStoreMap = new Map();
 
   if (isServerMode) {
@@ -629,7 +811,7 @@ export async function saveLayoutToServer(
         if (!image) continue;
         const resolved = resolveDiskFace(deviceId, face, image);
         if (resolved) {
-          diskFaces.push(resolved);
+          diskFaces.push({ ...resolved, key, image });
         } else {
           // Sniff failed: retain the embedded payload rather than drop it.
           const existing = retainedImages.get(key) ?? {};
@@ -640,12 +822,48 @@ export async function saveLayoutToServer(
   }
 
   // Embed user images so server-mode saves do not silently drop them (#617).
-  // In server mode only the retained (sniff-failed) faces are embedded; the rest
-  // go to disk. In browser mode every user image is embedded.
-  const { serialized } = encodeUserImagesToYaml(
-    isServerMode ? retainedImages : userImages,
-  );
-  const yamlContent = await serializeLayoutToYaml(layout, serialized);
+  // In server mode the retained (sniff-failed) faces are embedded, plus any
+  // disk face not confirmed on disk yet; the rest are on disk. In
+  // browser mode every user image is embedded.
+  // A failed listing must not block a layout save: no face counts as
+  // confirmed, so every disk face stays embedded (subject to the size cap),
+  // and no orphan is deleted from it. The listing is retried after the YAML.
+  let onDisk: AssetListItem[] | null = null;
+  let yamlContent: string;
+  if (isServerMode) {
+    try {
+      onDisk = await listAssets(uuid);
+    } catch (error) {
+      log("saveLayoutToServer: asset listing failed before save %O", error);
+    }
+    // A face is confirmed only when its path is on disk AND these exact bytes
+    // are known to be there (loaded from disk, or written by an earlier save).
+    // A face replaced this session is not, so it stays embedded until its new
+    // bytes are written (#3730).
+    const stored = new Set(
+      (onDisk ?? []).map((e) => `${e.deviceSlug}/${e.face}`),
+    );
+    const unconfirmed = diskFaces.filter(
+      (f) => !stored.has(`${f.deviceId}/${f.face}`) || !isImageOnDisk(f.image),
+    );
+    const serialized = await serializeServerYaml(
+      layout,
+      retainedImages,
+      unconfirmed,
+    );
+    yamlContent = serialized.yaml;
+    await uploadNewOmittedFaces(
+      uuid,
+      serialized.omitted,
+      onDisk === null ? null : stored,
+      lastKnownUpdatedAt,
+    );
+  } else {
+    yamlContent = await serializeLayoutToYaml(
+      layout,
+      encodeUserImagesToYaml(userImages).serialized,
+    );
+  }
   log(
     "saveLayoutToServer: uuid=%s yamlSize=%d bytes diskFaces=%d",
     uuid,
@@ -695,23 +913,58 @@ export async function saveLayoutToServer(
     clearPreCarrierMigrationPending(uuid);
   }
 
-  // Reconcile assets to disk AFTER the YAML PUT (which created the layout
-  // folder the asset writes need). This runs before the function returns its
-  // success, so any failed PUT/DELETE throws and the caller never reaches a
-  // clean save state: the layout stays dirty and the next autosave retries.
-  if (isServerMode) {
-    await reconcileServerAssets(uuid, diskFaces, referencedDiskFaces(layout));
-  }
-
+  // The YAML is committed, so reconcile assets even if the response body is
+  // unreadable, taking the revision from the header.
+  let result: SaveLayoutResult | null = null;
   try {
     const raw: unknown = await response.json();
-    const { id, updatedAt } = SaveLayoutResponseSchema.parse(raw);
-    log("saveLayoutToServer: saved uuid=%s updatedAt=%s", id, updatedAt);
-    return { id, updatedAt };
+    result = SaveLayoutResponseSchema.parse(raw);
+    log(
+      "saveLayoutToServer: saved uuid=%s updatedAt=%s",
+      result.id,
+      result.updatedAt,
+    );
   } catch (error) {
     log("saveLayoutToServer: invalid save response %O", error);
+  }
+
+  // Delete orphaned faces and write every face to disk under the revision this
+  // save wrote. This runs before the function returns its success, so any
+  // failed write throws and the caller never reaches a clean save state: the
+  // layout stays dirty and the next autosave retries.
+  //
+  // With no revision at all, asset writes are skipped rather than made
+  // unguarded, which could clobber a newer save's faces. The save fails and
+  // stays dirty; faces not yet on disk are still embedded in the committed
+  // YAML, and the next save writes them under a fresh revision.
+  const revision =
+    result?.updatedAt ?? response.headers.get("X-Rackula-Updated-At");
+  if (isServerMode && revision) {
+    // Retry a failed listing for the orphan deletes. If it fails again, faces
+    // are still written, then the save reports the listing failure and stays
+    // dirty so the next save cleans up.
+    let listingError: unknown = null;
+    if (onDisk === null) {
+      try {
+        onDisk = await listAssets(uuid);
+      } catch (error) {
+        listingError = error;
+      }
+    }
+    await reconcileAfterYaml(
+      uuid,
+      diskFaces,
+      onDisk ?? [],
+      referencedDiskFaces(layout, removedTypeFaces),
+      revision,
+    );
+    if (listingError) throw listingError;
+  }
+
+  if (!result) {
     throw new PersistenceError("Invalid response from API server");
   }
+  return result;
 }
 
 /**
@@ -786,7 +1039,8 @@ export async function listSnapshots(uuid: string): Promise<SnapshotItem[]> {
  * Load a snapshot by layout UUID and filename, routing the YAML through the
  * same parse/validate/adapt pipeline as a normal layout load (#2042). A
  * pre-schema-bump snapshot therefore hits the migration or reject path rather
- * than bypassing it.
+ * than bypassing it. In server mode the snapshot's custom faces are fetched from
+ * the current asset store, as {@link loadSavedLayout} does.
  * @param uuid - The layout's UUID (stable identity)
  * @param filename - The snapshot filename from {@link listSnapshots}
  */
@@ -837,12 +1091,60 @@ export async function loadSnapshot(
     throw new PersistenceError("Snapshot data too large");
   }
 
+  let parsed: Awaited<ReturnType<typeof parseLayoutYamlWithImages>>;
   try {
-    return await parseLayoutYamlWithImages(yamlContent);
+    parsed = await parseLayoutYamlWithImages(yamlContent);
   } catch (error) {
     log("loadSnapshot: failed to parse uuid=%s %O", uuid, error);
     throw new PersistenceError("Snapshot data is corrupted - could not parse");
   }
+
+  // Server mode: a snapshot taken after migration references faces on disk
+  // instead of embedding them, so faces the snapshot does not embed are
+  // hydrated from the current asset store of the layout in the URL. A face the
+  // snapshot embeds keeps its own bytes. Faces no longer on disk are reported
+  // as failures, which the restore surfaces as warnings (#3730).
+  if (getStorageMode() === "server") {
+    const metadataId = parsed.layout.metadata?.id;
+    if (metadataId && metadataId.toLowerCase() !== uuid.toLowerCase()) {
+      // The snapshot names another layout: never read this layout's assets
+      // for it. Report its referenced faces that are not embedded.
+      log("loadSnapshot: metadata.id %s differs from %s", metadataId, uuid);
+      return {
+        ...parsed,
+        failedImagesCount:
+          parsed.failedImagesCount +
+          countUnembeddedFaces(parsed.layout, metadataId, parsed.images),
+      };
+    }
+    const { images, failedImagesCount, failedKeys } =
+      await eagerFetchServerImages(parsed.layout, uuid, parsed.images, {
+        preferBase: true,
+      });
+    return {
+      layout: parsed.layout,
+      images,
+      failedImagesCount: parsed.failedImagesCount + failedImagesCount,
+      failedKeys: [...parsed.failedKeys, ...failedKeys],
+    };
+  }
+
+  return parsed;
+}
+
+/** Placed-device faces the layout references that `images` does not hold. */
+function countUnembeddedFaces(
+  layout: Layout,
+  layoutId: string,
+  images: ImageStoreMap,
+): number {
+  let count = 0;
+  for (const device of layout.racks.flatMap((rack) => rack.devices)) {
+    const held = images.get(placementKey(layoutId, device.id));
+    if (device.front_image && !held?.front) count++;
+    if (device.rear_image && !held?.rear) count++;
+  }
+  return count;
 }
 
 /**
