@@ -121,6 +121,12 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
+/** Load the app and forget the blank page, so Back cannot return to it. */
+async function loadAppPage(window: BrowserWindow): Promise<void> {
+  await window.loadURL(APP_URL);
+  window.webContents.navigationHistory.clear();
+}
+
 /** Leave the app page. Resolves to false if the page objects and stays. */
 async function leaveAppPage(window: BrowserWindow): Promise<boolean> {
   const attempt = { refused: false };
@@ -208,7 +214,7 @@ async function start(): Promise<void> {
       await swapWorkingCopy(window, newDir);
       await writeSettings(settingsFile, { dataDir: newDir });
       saved = true;
-      await window.loadURL(APP_URL);
+      await loadAppPage(window);
       dataDir = newDir;
     } catch (error) {
       if (window.isDestroyed()) return;
@@ -221,7 +227,7 @@ async function start(): Promise<void> {
       } finally {
         showError("Could not change the data folder", error);
       }
-      await window.loadURL(APP_URL);
+      await loadAppPage(window);
     }
   }
 
@@ -254,7 +260,7 @@ async function start(): Promise<void> {
   await swapWorkingCopy(window, dataDir);
   if (dataDir !== savedDir) await writeSettings(settingsFile, { dataDir });
   window.show();
-  await window.loadURL(APP_URL);
+  await loadAppPage(window);
   busy = false;
 
   if (app.isPackaged && !fixedDataDir) {
