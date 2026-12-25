@@ -20,7 +20,7 @@
     "postcss": "^8.5.18"
   },
   "dependencies": {
-    "@hono/bun": "^1.0.2",
+    "@hono/bun": "^1.0.3",
     "@hono/cloudflare-workers": "^1.0.1",
     "@node-rs/argon2": "^2.2.2",
     "better-auth": "~1.7.31",
