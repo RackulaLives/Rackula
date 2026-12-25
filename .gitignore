@@ -4,6 +4,9 @@ node_modules/
 # Build output
 dist/
 dist-worker/
+desktop/dist
+desktop/release
+desktop/app
 
 # Cloudflare Workers / wrangler
 .wrangler/
