@@ -179,11 +179,32 @@ describe("echo threads into the next PUT header", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const firstHeaders = new Headers(fetchMock.mock.calls[0][1].headers);
-    expect(firstHeaders.has("X-Rackula-Updated-At")).toBe(false);
+    expect(firstHeaders.get("X-Rackula-Updated-At")).toBe("none");
     const secondHeaders = new Headers(fetchMock.mock.calls[1][1].headers);
     expect(secondHeaders.get("X-Rackula-Updated-At")).toBe(
       "2026-06-14T10:00:00.000Z",
     );
+  });
+
+  // Restoring a snapshot clears the base so the server backs up its copy. A
+  // save already in flight must not put a base back, or the version it stored
+  // is overwritten with no backup (#3765).
+  it("does not restore a base that was cleared while a save was in flight", async () => {
+    const layoutStore = getLayoutStore();
+    layoutStore.loadLayout(createTestLayout({ metadata: { id: UUID } }));
+    layoutStore.markStarted();
+    setServerBaseUpdatedAt("2026-06-14T09:00:00.000Z");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        setServerBaseUpdatedAt(null);
+        return putResponse("2026-06-14T10:00:00.000Z");
+      }),
+    );
+
+    await handleSaveToServer(false);
+
+    expect(getServerBaseUpdatedAt()).toBeNull();
   });
 });
 
@@ -319,6 +340,16 @@ describe("server-mode save stays dirty when an asset write fails (#1426)", () =>
     expect(getServerBaseUpdatedAt()).toBe(SAVED_AT);
     expect(loadSessionWithTimestamp()?.serverUpdatedAt).toBe(SAVED_AT);
     expect(getLayoutStore().isDirty).toBe(true);
+  });
+
+  it("does not restore a base that was cleared before the upload failed", async () => {
+    openLayoutWithImage();
+    setServerBaseUpdatedAt("2026-06-14T09:00:00.000Z");
+    stubFailingUpload(() => setServerBaseUpdatedAt(null));
+
+    expect(await handleSaveToServer()).toBe(false);
+
+    expect(getServerBaseUpdatedAt()).toBeNull();
   });
 
   it("does not move the base when a different layout is open by the time the upload fails", async () => {

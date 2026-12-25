@@ -179,6 +179,37 @@ describe("PUT echoed updatedAt conflict detection", () => {
     expect(await stored.text()).toContain("v2");
   });
 
+  // The web client sends "none" when its copy is not based on the stored one,
+  // for example after restoring a snapshot (#3765).
+  it("overwrite with base 'none' snapshots the stored copy", async () => {
+    const app = await createApp(buildEnv());
+    await putLayout(app, TEST_UUID, createLayoutYaml("My Layout", "v1"));
+
+    const response = await putLayout(
+      app,
+      TEST_UUID,
+      createLayoutYaml("My Layout", "v2"),
+      { "X-Rackula-Updated-At": "none" },
+    );
+
+    expect(response.status).toBe(200);
+    expect((await snapshotFilesOnDisk(TEST_UUID)).length).toBeGreaterThan(0);
+  });
+
+  it("creating a layout with base 'none' takes no snapshot", async () => {
+    const app = await createApp(buildEnv());
+
+    const response = await putLayout(
+      app,
+      TEST_UUID,
+      createLayoutYaml("My Layout", "v1"),
+      { "X-Rackula-Updated-At": "none" },
+    );
+
+    expect(response.status).toBe(201);
+    expect(await snapshotFilesOnDisk(TEST_UUID)).toEqual([]);
+  });
+
   it("overwrite with matching echoed updatedAt creates no snapshot", async () => {
     const app = await createApp(buildEnv());
     const first = await putLayout(

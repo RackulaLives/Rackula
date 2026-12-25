@@ -657,10 +657,13 @@ export async function saveLayoutToServer(
   const url = `${API_BASE_URL}/layouts/${encodeURIComponent(uuid)}`;
   log("saveLayoutToServer: PUT %s", url);
 
-  const headers: Record<string, string> = { "Content-Type": "text/yaml" };
-  if (lastKnownUpdatedAt) {
-    headers["X-Rackula-Updated-At"] = lastKnownUpdatedAt;
-  }
+  // "none" matches no stored copy, so the server snapshots whatever it holds
+  // before overwriting it. Leaving the header out marks an older client, which
+  // the server overwrites for without a snapshot (#3765).
+  const headers: Record<string, string> = {
+    "Content-Type": "text/yaml",
+    "X-Rackula-Updated-At": lastKnownUpdatedAt ?? "none",
+  };
   // Signal the one-time carrier-first migration to the server so it durably
   // backs up the prior YAML before this overwrite (#2517). Peek here, but only
   // clear the mark after a successful save: if this request fails, the retry

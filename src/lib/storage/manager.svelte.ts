@@ -13,7 +13,11 @@ import {
   loadSavedLayout,
 } from "./api";
 import { saveSession, clearSession } from "./working-copy";
-import { getServerBaseUpdatedAt, setServerBaseUpdatedAt } from "./server-base";
+import {
+  getServerBaseGeneration,
+  getServerBaseUpdatedAt,
+  setServerBaseUpdatedAt,
+} from "./server-base";
 import { upsertServerLibraryItem } from "./server-library.svelte";
 import { loadFromFile } from "./load-pipeline";
 import { runOpenFileFlow } from "$lib/actions/open-file-trigger";
@@ -204,6 +208,19 @@ export interface CompletedSaveContext {
    * omitted value counts as "not abandoned".
    */
   abandonGeneration?: number;
+  /**
+   * {@link getServerBaseGeneration} when this save started. If the base has
+   * been cleared since, this save must not set it. Omitted counts as current.
+   */
+  baseGeneration?: number;
+}
+
+/** True when the server base was cleared after this save started. */
+function wasBaseCleared(completed: CompletedSaveContext | null): boolean {
+  return (
+    completed?.baseGeneration !== undefined &&
+    completed.baseGeneration !== getServerBaseGeneration()
+  );
 }
 
 /**
@@ -324,7 +341,7 @@ export function finalizeSuccessfulSave(
     layoutStore.markClean();
     cancelSessionSave();
   }
-  if (newUpdatedAt) {
+  if (newUpdatedAt && !wasBaseCleared(completed)) {
     setServerBaseUpdatedAt(newUpdatedAt);
   }
   if (clearDirtyState || newUpdatedAt) {
@@ -348,12 +365,13 @@ export function finalizeSuccessfulSave(
  */
 function adoptCommittedBase(
   error: unknown,
-  { layout, abandonGeneration }: CompletedSaveContext,
+  completed: CompletedSaveContext,
 ): void {
   if (!(error instanceof PersistenceError) || !error.committedUpdatedAt) return;
-  if (abandonGeneration !== _abandonGeneration) return;
+  if (completed.abandonGeneration !== _abandonGeneration) return;
+  if (wasBaseCleared(completed)) return;
   const layoutStore = getLayoutStore();
-  if (layout.metadata?.id !== layoutStore.layout.metadata?.id) return;
+  if (completed.layout.metadata?.id !== layoutStore.layout.metadata?.id) return;
   setServerBaseUpdatedAt(error.committedUpdatedAt);
   saveSession(
     layoutStore.layout,
@@ -486,7 +504,11 @@ export async function handleSaveToServer(isManual = false): Promise<boolean> {
       _serverSavePending = false;
     }
     const snapshot = structuredClone($state.snapshot(layoutStore.layout));
-    completed = { layout: snapshot, abandonGeneration };
+    completed = {
+      layout: snapshot,
+      abandonGeneration,
+      baseGeneration: getServerBaseGeneration(),
+    };
     const imagesSnapshot = getImageStore().getUserImages();
     const result = await trackInFlightSave(
       saveLayoutToServer(snapshot, imagesSnapshot, getServerBaseUpdatedAt()),
@@ -879,10 +901,6 @@ export function initPersistenceEffects(): void {
     const scheduleId = ++_serverSaveScheduleId;
     const abandonGeneration = _abandonGeneration;
     const snapshot = structuredClone($state.snapshot(layout));
-    const completed: CompletedSaveContext = {
-      layout: snapshot,
-      abandonGeneration,
-    };
     const imagesSnapshot = getImageStore().getUserImages();
     _serverSavePending = true;
     serverSaveTimer = setTimeout(async () => {
@@ -892,6 +910,12 @@ export function initPersistenceEffects(): void {
       serverSaveTimer = null;
       _serverSavePending = false;
       _saveStatus = "saving";
+      const completed: CompletedSaveContext = {
+        layout: snapshot,
+        abandonGeneration,
+        // Captured with the base below, not when the save was scheduled.
+        baseGeneration: getServerBaseGeneration(),
+      };
       try {
         const result = await trackInFlightSave(
           saveLayoutToServer(

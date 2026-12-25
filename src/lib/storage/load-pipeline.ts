@@ -308,8 +308,8 @@ export async function restoreFromSnapshot(uuid: string, filename: string) {
     const { layout, images, failedImagesCount, failedKeys } =
       await loadSnapshot(uuid, filename);
     if (!(await readyToHydrate(isLatest))) return false;
-    // No server base: the next save PUT carries a null last-known timestamp,
-    // so the server snapshots its current copy before this restore overwrites it.
+    // No server base: the next save tells the server so, and it snapshots its
+    // current copy before this restore overwrites it.
     setServerBaseUpdatedAt(null);
     finalizeLayoutLoad(layout, images, failedImagesCount, {
       successMessage: "Snapshot restored",
@@ -367,8 +367,8 @@ export async function loadFromFile(
     const { layout, images, failedImages } =
       await extractFolderArchive(selectedFile);
     if (!(await readyToHydrate(isLatest))) return false;
-    // A file copy has no server base; autosave will create/re-establish one via
-    // its first PUT (the server treats a null last-known updatedAt as a create).
+    // A file copy has no server base. If the server already holds this layout,
+    // the first PUT snapshots that copy before overwriting it.
     setServerBaseUpdatedAt(null);
     finalizeLayoutLoad(layout, images, failedImages.length, {
       successMessage: options.successMessage,
