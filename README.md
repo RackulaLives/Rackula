@@ -75,7 +75,7 @@ Gear smaller than 1U, like half-height brackets or side-by-side half-width pairs
 
 ### Desktop app
 
-Rackula also runs as a desktop app that saves layouts to a folder on your computer. Download an installer from the [desktop releases page](https://github.com/RackulaLives/rackula-desktop/releases). If there is nothing there, the first desktop release is not out yet.
+Rackula also runs as a desktop app that saves layouts to a folder on your computer. Download an installer from the [latest desktop release](https://github.com/RackulaLives/rackula-desktop/releases/latest). If there is nothing there, the first desktop release is not out yet.
 
 - macOS: open the `.dmg`. It works on Apple silicon and Intel.
 - Windows (x64): run the `.exe`. It is not signed yet, so SmartScreen may block it. Choose "More info", then "Run anyway".

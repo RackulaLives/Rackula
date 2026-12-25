@@ -78,14 +78,23 @@ GitHub allows this for 30 days after the run started. A re-run builds the same t
 
 ### Rolling back a desktop release
 
-The `Rollback Prod` workflow does not touch the desktop app. To withdraw a bad desktop release, make the previous one latest again:
+The `Rollback Prod` workflow does not touch the desktop app. To withdraw a bad desktop release, first make the previous one latest again, so that new downloads and update checks move to it:
 
 ```bash
 gh release edit <bad> --prerelease --repo RackulaLives/rackula-desktop
 gh release edit <previous> --latest --repo RackulaLives/rackula-desktop
 ```
 
-New downloads and apps that have not updated yet get the previous version. Apps already on the bad version stay there until a fix is released, because the app does not downgrade.
+The bad release is still listed with its installers, so then delete its files:
+
+```bash
+gh release view <bad> --repo RackulaLives/rackula-desktop --json assets --jq '.assets[].name' \
+  | xargs -n 1 gh release delete-asset <bad> --yes --repo RackulaLives/rackula-desktop
+```
+
+Keep the empty release itself. While it exists, re-running that tag's release jobs publishes nothing. If you delete it, a re-run would publish the bad version again.
+
+New downloads, and apps that have not downloaded the bad version, get the previous version. Apps that have installed the bad version stay on it until a fix is released, because the app does not downgrade. Apps that have only downloaded it still install it when they quit.
 
 ### Desktop secrets
 
