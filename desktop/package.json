@@ -1,6 +1,9 @@
 {
   "name": "@rackula/desktop",
+  "productName": "Rackula",
   "version": "0.0.0",
+  "description": "Drag and drop rack visualizer",
+  "homepage": "https://github.com/RackulaLives/Rackula",
   "private": true,
   "type": "module",
   "main": "dist/main.mjs",

@@ -1,0 +1,37 @@
+appId: la.racku.desktop
+productName: Rackula
+icon: ../static/brand/logo-mark-512.png
+directories:
+  output: release
+# electron-builder packs production dependencies unless they are excluded.
+# dist/main.mjs already contains them.
+files:
+  - dist/**
+  - app/**
+  - package.json
+  - "!node_modules/**"
+mac:
+  target:
+    - target: dmg
+      arch: universal
+    - target: zip
+      arch: universal
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  notarize: true
+win:
+  target: nsis
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Development
+  executableName: rackula
+  maintainer: RackulaLives <RackulaLives@users.noreply.github.com>
+deb:
+  packageName: rackula
+publish:
+  provider: github
+  owner: RackulaLives
+  repo: rackula-desktop
