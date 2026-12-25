@@ -1,4 +1,11 @@
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -145,5 +152,25 @@ describe("prepareDataDir", () => {
     await writeFile(file, "");
 
     await expect(prepareDataDir(file)).rejects.toThrow(file);
+  });
+
+  // chmod does not restrict Windows folders, and root ignores the mode.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "prepareDataDir rejects when the folder is read-only",
+    async () => {
+      await mkdir(folderA);
+      await chmod(folderA, 0o555);
+      try {
+        await expect(prepareDataDir(folderA)).rejects.toThrow(folderA);
+      } finally {
+        await chmod(folderA, 0o755);
+      }
+    },
+  );
+
+  it("prepareDataDir leaves nothing behind in the folder", async () => {
+    await prepareDataDir(folderA);
+
+    expect(await readdir(folderA)).toEqual([]);
   });
 });

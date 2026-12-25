@@ -1,4 +1,5 @@
-import { access, constants, mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rmdir } from "node:fs/promises";
+import { join } from "node:path";
 import { createApp } from "../../api/src/app";
 import { desktopApiEnv } from "./api-env";
 
@@ -11,7 +12,8 @@ export interface DesktopApi {
 export async function prepareDataDir(dataDir: string): Promise<void> {
   try {
     await mkdir(dataDir, { recursive: true });
-    await access(dataDir, constants.W_OK);
+    // Probe with a real write: fs.access does not check ACLs on Windows.
+    await rmdir(await mkdtemp(join(dataDir, ".rackula-write-test-")));
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`Cannot use data folder "${dataDir}": ${reason}`, {
