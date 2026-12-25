@@ -5,7 +5,7 @@
     "": {
       "name": "@rackula/api",
       "dependencies": {
-        "@hono/bun": "^1.0.2",
+        "@hono/bun": "^1.0.3",
         "@hono/cloudflare-workers": "^1.0.1",
         "@node-rs/argon2": "^2.2.2",
         "better-auth": "~1.7.31",
@@ -129,7 +129,7 @@
 
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.28.1", "", { "os": "win32", "cpu": "x64" }, "sha512-bm4Mowrv+GXMlpWX++EcXw/iLyd1o3+bJkC2DkWXYVvgZCqD/bSj9ctZeAMC3cIxgjRVR2Dufaiu4YPxr5gW1A=="],
 
-    "@hono/bun": ["@hono/bun@1.0.2", "", { "peerDependencies": { "hono": ">=4.13.9 || ^5.0.0-0" } }, "sha512-wV4w6qoFTao3I9OJlETl3m7mWAcNNjfmuR7COdjVMBx9hxPlkys6nth2tdPealOiIbUOVV3VG+Xi1JZa2KkUlg=="],
+    "@hono/bun": ["@hono/bun@1.0.3", "", { "peerDependencies": { "hono": ">=4.13.9 || ^5.0.0-0" } }, "sha512-1wbXG+EUJw7q96U/KOLudYF3Qd8FAvmteh/p7oFofEYcpuOD7Y3B0l6alafU4+58ubtEldIW+gMDNGBIQ+VEQQ=="],
 
     "@hono/cloudflare-workers": ["@hono/cloudflare-workers@1.0.1", "", { "peerDependencies": { "hono": ">=4.13.9 || ^5.0.0-0" } }, "sha512-mKhDaW1N6F0WEMMsQh2v6HKyeNtNkK1wzjiW2yKF53HGf5nCElLWsPYFWGQJYLS1mugSfY7VsFsLKOTANkR6xQ=="],
 
