@@ -22,6 +22,8 @@ Previously a tag push published `latest` everywhere (Docker `:latest`, GitHub la
    - Docker: retag the gated digest to `:latest` and `:YY.M` (by digest, never a rebuild).
    - GitHub: `gh release edit <tag> --prerelease=false --latest=true`.
    - Prod: upload the build as a new Cloudflare Worker version, smoke it on the per-version preview URL, and only then shift traffic to it.
+4. Desktop (never blocks the steps above)
+   - The desktop app is built alongside staging and published to a separate repo after promote. See [Desktop app](#desktop-app).
 
 ## Operator actions
 
@@ -54,6 +56,51 @@ gh release edit vX.Y.Z --prerelease=false --latest=true
 ```
 
 Prefer fixing forward over overriding.
+
+## Desktop app
+
+Two jobs in `release.yml` ship the desktop app. No gate or promote job needs either of them, so a desktop failure never holds up the web, Docker or LXC release.
+
+- `build-desktop` builds the app on macOS, Windows and Linux, checks that the update manifests match the installers (`desktop/scripts/check-release.mjs`), and smoke-tests the packaged app. On macOS it also fails unless the app is signed and notarised.
+- `publish-desktop` runs after `promote-github`, and only if all three builds passed. It uploads the installers to a draft release in `RackulaLives/rackula-desktop`, then publishes it. Installed apps look for updates in that repo's latest release. Nothing desktop is attached to releases in this repo.
+
+`gate_override` skips `publish-desktop`, so an override release has no desktop version.
+
+### Retrying a failed desktop job
+
+A failure opens a `CI Alert` issue, and `rackula-desktop` keeps its previous release. Once the run has finished, fix the cause if it is outside the code (an expired secret, an Apple outage), then re-run the failed jobs:
+
+```bash
+gh run rerun <run-id> --failed
+```
+
+GitHub allows this for 30 days after the run started. A re-run builds the same tag, so a code fix needs a new release. Re-running is safe: a draft is completed, a published release is left alone, and an older version never replaces a newer one as latest.
+
+### Rolling back a desktop release
+
+The `Rollback Prod` workflow does not touch the desktop app. To withdraw a bad desktop release, make the previous one latest again:
+
+```bash
+gh release edit <bad> --prerelease --repo RackulaLives/rackula-desktop
+gh release edit <previous> --latest --repo RackulaLives/rackula-desktop
+```
+
+New downloads and apps that have not updated yet get the previous version. Apps already on the bad version stay there until a fix is released, because the app does not downgrade.
+
+### Desktop secrets
+
+| Secret | Value |
+| --- | --- |
+| `CSC_LINK` | Developer ID Application certificate and its private key, as a base64-encoded `.p12` file |
+| `CSC_KEY_PASSWORD` | Password of the `.p12` file |
+| `APPLE_ID` | Apple ID used for notarisation |
+| `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password for that Apple ID |
+| `APPLE_TEAM_ID` | Team ID of the Apple Developer account |
+| `DESKTOP_RELEASES_TOKEN` | Fine-grained token limited to `RackulaLives/rackula-desktop`, with Contents read and write |
+
+`DESKTOP_RELEASES_TOKEN` has an expiry date. Replace it before then, or `publish-desktop` fails. If that happens, set a new token and re-run the failed jobs.
+
+Windows installers are not signed yet.
 
 ## Trivy image gate
 
@@ -117,5 +164,6 @@ The LXC gate can run in upgrade mode (`--mode both --baseline <tarball>`). The b
 ## Dependencies
 
 - The `prod` GitHub Environment with a required reviewer (repo settings).
+- For the desktop app, the [desktop secrets](#desktop-secrets) and the public `RackulaLives/rackula-desktop` repo. The repo needs at least one commit, because GitHub cannot create a release in an empty one.
 - The self-hosted `ci-runner` (homelab-infra) online, advertising label `pve-rusty`, with `proxmox-smoke.env` and the CT SSH key installed.
 - The LXC gate's live run depends on the `lxc-smoke-test.sh` api-driver (#1982).
