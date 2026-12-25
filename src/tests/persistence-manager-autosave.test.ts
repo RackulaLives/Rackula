@@ -265,4 +265,76 @@ describe("server-mode save stays dirty when an asset write fails (#1426)", () =>
     expect(ok).toBe(false);
     expect(layoutStore.isDirty).toBe(true);
   });
+
+  const SAVED_AT = "2026-06-14T10:00:00.000Z";
+
+  /** Open a layout with one unsaved user image. */
+  function openLayoutWithImage(): void {
+    const layoutStore = getLayoutStore();
+    layoutStore.loadLayout(createTestLayout({ metadata: { id: UUID } }));
+    layoutStore.markStarted();
+    getImageStore().setDeviceImage(PLACEMENT_KEY, "front", {
+      blob: new Blob([PNG_BYTES], { type: "image/png" }),
+      dataUrl: `data:image/png;base64,${btoa(String.fromCharCode(...PNG_BYTES))}`,
+      filename: "front.png",
+    });
+    layoutStore.markDirty();
+  }
+
+  /**
+   * The layout PUT succeeds with SAVED_AT and every image upload fails.
+   * `beforeUploadFails` runs while the upload is in flight.
+   */
+  function stubFailingUpload(beforeUploadFails: () => void = () => {}): void {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const u = url.toString();
+        if ((init?.method ?? "GET") === "GET") {
+          return new Response(JSON.stringify({ assets: [] }), { status: 200 });
+        }
+        if (u.includes("/assets/")) {
+          beforeUploadFails();
+          return new Response(JSON.stringify({ error: "boom" }), {
+            status: 500,
+          });
+        }
+        return new Response(JSON.stringify({ id: UUID, updatedAt: SAVED_AT }), {
+          status: 200,
+          headers: { "X-Rackula-Updated-At": SAVED_AT },
+        });
+      }),
+    );
+  }
+
+  // The layout itself was saved. Keeping the older base would make every retry
+  // look like a conflict, and each one would use up a server snapshot (#3765).
+  it("uses the saved version as the base after an image upload fails", async () => {
+    openLayoutWithImage();
+    setServerBaseUpdatedAt("2026-06-14T09:00:00.000Z");
+    stubFailingUpload();
+
+    expect(await handleSaveToServer()).toBe(false);
+
+    expect(getServerBaseUpdatedAt()).toBe(SAVED_AT);
+    expect(loadSessionWithTimestamp()?.serverUpdatedAt).toBe(SAVED_AT);
+    expect(getLayoutStore().isDirty).toBe(true);
+  });
+
+  it("does not move the base when a different layout is open by the time the upload fails", async () => {
+    const otherBase = "2026-06-14T12:00:00.000Z";
+    openLayoutWithImage();
+    stubFailingUpload(() => {
+      getLayoutStore().loadLayout(
+        createTestLayout({
+          metadata: { id: "55555555-5555-4555-8555-555555555555" },
+        }),
+      );
+      setServerBaseUpdatedAt(otherBase);
+    });
+
+    expect(await handleSaveToServer()).toBe(false);
+
+    expect(getServerBaseUpdatedAt()).toBe(otherBase);
+  });
 });

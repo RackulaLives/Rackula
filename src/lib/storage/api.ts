@@ -209,6 +209,11 @@ export class PersistenceError extends Error {
   constructor(
     message: string,
     public readonly statusCode?: number,
+    /**
+     * Set only when the layout itself was saved and a later step (an image
+     * write) failed: the updatedAt of the copy now on the server.
+     */
+    public readonly committedUpdatedAt?: string,
   ) {
     super(message);
     this.name = "PersistenceError";
@@ -696,7 +701,19 @@ export async function saveLayoutToServer(
   // success, so any failed PUT/DELETE throws and the caller never reaches a
   // clean save state: the layout stays dirty and the next autosave retries.
   if (isServerMode) {
-    await reconcileServerAssets(uuid, diskFaces, referencedDiskFaces(layout));
+    try {
+      await reconcileServerAssets(uuid, diskFaces, referencedDiskFaces(layout));
+    } catch (error) {
+      // The layout is on the server even though this save failed. Report its
+      // updatedAt so the retry is not mistaken for a conflict (#3765).
+      const committedUpdatedAt =
+        response.headers.get("X-Rackula-Updated-At") ?? undefined;
+      throw new PersistenceError(
+        error instanceof Error ? error.message : "Failed to save images",
+        error instanceof PersistenceError ? error.statusCode : undefined,
+        committedUpdatedAt,
+      );
+    }
   }
 
   try {

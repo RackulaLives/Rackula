@@ -120,7 +120,13 @@ function makeRoutedFetch(opts?: {
           id: SERVER_UUID,
           updatedAt: "2026-06-20T00:00:00.000Z",
         }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "X-Rackula-Updated-At": "2026-06-20T00:00:00.000Z",
+          },
+        },
       );
     },
   );
@@ -427,6 +433,23 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
         c.url.endsWith(`/assets/${SERVER_UUID}/${DEVICE_ID}/front`),
     );
     expect(frontPut).toBeDefined();
+  });
+
+  it("reports the saved version when an image upload fails", async () => {
+    const { fetchMock } = makeRoutedFetch({ failAssetPut: true });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const save = saveLayoutToServer(
+      createTestLayout({ metadata: { id: SERVER_UUID } }),
+      imageMap([[PLACEMENT_KEY, userFace()]]),
+      null,
+    );
+
+    await expect(save).rejects.toMatchObject({
+      name: "PersistenceError",
+      statusCode: 500,
+      committedUpdatedAt: "2026-06-20T00:00:00.000Z",
+    });
   });
 
   it("never deletes an image it is replacing, even when the upload fails", async () => {

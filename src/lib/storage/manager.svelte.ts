@@ -339,6 +339,32 @@ export function finalizeSuccessfulSave(
   }
 }
 
+/**
+ * After a save that stored the layout but failed on an image, take the stored
+ * copy's updatedAt as the server base. Keeping the older base would make every
+ * retry look like a conflict, and each one would use up a server snapshot
+ * (#3765). The layout stays dirty. Does nothing for any other error, or when
+ * the working copy this save belonged to is no longer the open one.
+ */
+function adoptCommittedBase(
+  error: unknown,
+  { layout, abandonGeneration }: CompletedSaveContext,
+): void {
+  if (!(error instanceof PersistenceError) || !error.committedUpdatedAt) return;
+  if (abandonGeneration !== _abandonGeneration) return;
+  const layoutStore = getLayoutStore();
+  if (layout.metadata?.id !== layoutStore.layout.metadata?.id) return;
+  setServerBaseUpdatedAt(error.committedUpdatedAt);
+  saveSession(
+    layoutStore.layout,
+    {
+      changesSinceExport: layoutStore.changesSinceExport,
+      hasEverExported: layoutStore.hasEverExported,
+    },
+    error.committedUpdatedAt,
+  );
+}
+
 function handleSaveFailure(
   notify: boolean,
   action?: { label: string; onClick: () => void },
@@ -449,6 +475,7 @@ export function handlePersistenceError(
 export async function handleSaveToServer(isManual = false): Promise<boolean> {
   const layoutStore = getLayoutStore();
   const toastStore = getToastStore();
+  let completed: CompletedSaveContext | null = null;
   try {
     const scheduleId = ++_serverSaveScheduleId;
     const abandonGeneration = _abandonGeneration;
@@ -459,6 +486,7 @@ export async function handleSaveToServer(isManual = false): Promise<boolean> {
       _serverSavePending = false;
     }
     const snapshot = structuredClone($state.snapshot(layoutStore.layout));
+    completed = { layout: snapshot, abandonGeneration };
     const imagesSnapshot = getImageStore().getUserImages();
     const result = await trackInFlightSave(
       saveLayoutToServer(snapshot, imagesSnapshot, getServerBaseUpdatedAt()),
@@ -466,7 +494,7 @@ export async function handleSaveToServer(isManual = false): Promise<boolean> {
     finalizeSuccessfulSave(
       scheduleId === _serverSaveScheduleId,
       result.updatedAt,
-      { layout: snapshot, abandonGeneration },
+      completed,
     );
     if (isManual) {
       toastStore.showToast("Layout saved", "success", 3000);
@@ -474,6 +502,7 @@ export async function handleSaveToServer(isManual = false): Promise<boolean> {
     return true;
   } catch (e) {
     persistenceDebug.api("Manual save failed: %O", e);
+    if (completed) adoptCommittedBase(e, completed);
     handlePersistenceError(e, true, () => handleSaveToServer(isManual));
     return false;
   }
@@ -850,6 +879,10 @@ export function initPersistenceEffects(): void {
     const scheduleId = ++_serverSaveScheduleId;
     const abandonGeneration = _abandonGeneration;
     const snapshot = structuredClone($state.snapshot(layout));
+    const completed: CompletedSaveContext = {
+      layout: snapshot,
+      abandonGeneration,
+    };
     const imagesSnapshot = getImageStore().getUserImages();
     _serverSavePending = true;
     serverSaveTimer = setTimeout(async () => {
@@ -872,10 +905,11 @@ export function initPersistenceEffects(): void {
         finalizeSuccessfulSave(
           scheduleId === _serverSaveScheduleId,
           result.updatedAt,
-          { layout: snapshot, abandonGeneration },
+          completed,
         );
       } catch (e) {
         persistenceDebug.api("Auto-save failed: %O", e);
+        adoptCommittedBase(e, completed);
         handlePersistenceError(e);
       }
     }, 2000);
