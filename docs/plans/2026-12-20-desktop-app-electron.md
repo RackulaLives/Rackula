@@ -72,7 +72,7 @@
 **Interfaces:**
 
 - Produces: `desktopApiEnv(dataDir: string): Record<string, string>` (exact values in Global Constraints).
-- Produces: `prepareDataDir(dataDir: string): Promise<void>`: creates the folder recursively; rejects with an `Error` whose message names the path when it exists as a file or is not writable (check with `fs.access(dir, W_OK)`).
+- Produces: `prepareDataDir(dataDir: string): Promise<void>`: creates the folder recursively; rejects with an `Error` whose message names the path when it exists as a file or is not writable (check by creating and removing a uniquely named temp folder inside it; `fs.access` ignores ACLs on Windows).
 - Produces: `createDesktopApi(dataDir: string): Promise<{ fetch: (req: Request) => Promise<Response>; setDataDir: (dir: string) => Promise<void> }>`. Sets `process.env.DATA_DIR`, calls `prepareDataDir`, awaits `createApp(desktopApiEnv(dataDir))`. `setDataDir` runs `prepareDataDir`, waits for in-flight `fetch` calls to settle, then updates `process.env.DATA_DIR`. The wait matters because the filesystem driver re-reads it on every call (`api/src/storage/filesystem.ts:30`), so a mid-request switch could split one save across two folders.
 
 - [ ] **Step 1: Write the failing tests** in `desktop/src/api.test.ts` (each test uses a fresh `fs.mkdtemp` folder):
