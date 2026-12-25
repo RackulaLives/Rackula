@@ -26,6 +26,8 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "rackula-desktop-test-"));
   folderA = join(root, "a");
   folderB = join(root, "b");
+  await mkdir(folderA);
+  await mkdir(folderB);
 });
 
 afterEach(async () => {
@@ -138,6 +140,96 @@ describe("createDesktopApi", () => {
   });
 });
 
+describe("going back to the previous folder", () => {
+  // chmod does not restrict Windows folders, and root ignores the mode.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "works even if that folder is read-only by now",
+    async () => {
+      const api = await createDesktopApi(folderA);
+      await api.setDataDir(folderB);
+      await chmod(folderA, 0o555);
+      try {
+        await expect(api.setDataDir(folderA)).rejects.toThrow(folderA);
+        expect(process.env.DATA_DIR).toBe(folderB);
+
+        await api.setDataDir(folderA, { readOnly: true });
+        expect(process.env.DATA_DIR).toBe(folderA);
+      } finally {
+        await chmod(folderA, 0o755);
+      }
+    },
+  );
+
+  it("fails if that folder is missing by now", async () => {
+    const api = await createDesktopApi(folderA);
+    await api.setDataDir(folderB);
+    await rm(folderA, { recursive: true });
+
+    await expect(api.setDataDir(folderA, { readOnly: true })).rejects.toThrow(
+      "Cannot find the data folder",
+    );
+  });
+});
+
+describe("waitUntilIdle", () => {
+  it("waits for running saves, including one that starts during the wait", async () => {
+    const api = await createDesktopApi(folderA);
+    expect(api.isIdle()).toBe(true);
+    const first = heldPutRequest(LAYOUT_ID);
+    const second = heldPutRequest(OTHER_LAYOUT_ID);
+    const firstSave = api.fetch(first.request);
+    expect(api.isIdle()).toBe(false);
+    let done = false;
+    const wait = api.waitUntilIdle().then(() => {
+      done = true;
+    });
+    const secondSave = api.fetch(second.request);
+
+    first.finish();
+    expect((await firstSave).ok).toBe(true);
+    await Promise.race([wait, delay(100)]);
+    expect(done).toBe(false);
+
+    second.finish();
+    await wait;
+    expect(api.isIdle()).toBe(true);
+    expect((await secondSave).ok).toBe(true);
+  });
+});
+
+describe("a missing data folder", () => {
+  it("is refused at start and not recreated", async () => {
+    const missing = join(root, "missing");
+
+    await expect(createDesktopApi(missing)).rejects.toThrow(
+      `Cannot find the data folder "${missing}"`,
+    );
+
+    expect(await readdir(root)).not.toContain("missing");
+  });
+
+  it("is refused by setDataDir, which keeps the current folder", async () => {
+    const api = await createDesktopApi(folderA);
+
+    await expect(api.setDataDir(join(root, "missing"))).rejects.toThrow(
+      "Cannot find the data folder",
+    );
+
+    expect(await readdir(root)).not.toContain("missing");
+    expect((await api.fetch(putRequest(LAYOUT_ID))).ok).toBe(true);
+    expect(await savedLayoutFiles(folderA)).not.toEqual([]);
+  });
+
+  it("is created when asked for", async () => {
+    const firstRun = join(root, "Documents", "Rackula");
+
+    const api = await createDesktopApi(firstRun, { create: true });
+
+    expect((await api.fetch(putRequest(LAYOUT_ID))).ok).toBe(true);
+    expect(await savedLayoutFiles(firstRun)).not.toEqual([]);
+  });
+});
+
 describe("desktopApiEnv", () => {
   it("desktop env lifts the layout limit", () => {
     expect(resolveApiSecurityConfig(desktopApiEnv(folderA)).maxLayouts).toBe(
@@ -158,7 +250,6 @@ describe("prepareDataDir", () => {
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "prepareDataDir rejects when the folder is read-only",
     async () => {
-      await mkdir(folderA);
       await chmod(folderA, 0o555);
       try {
         await expect(prepareDataDir(folderA)).rejects.toThrow(folderA);

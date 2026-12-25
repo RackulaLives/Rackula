@@ -4,8 +4,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readSettings, writeSettings } from "./settings";
 
-const defaults = { dataDir: "/default/Rackula" };
-
 let root: string;
 let file: string;
 
@@ -19,22 +17,22 @@ afterEach(async () => {
 });
 
 describe("settings", () => {
-  it("returns defaults when the file is missing", async () => {
-    expect(await readSettings(file, defaults)).toEqual(defaults);
+  it("returns null when the file is missing", async () => {
+    expect(await readSettings(file)).toBeNull();
   });
 
-  it("returns defaults when the file is corrupt", async () => {
+  it("returns null when the file is corrupt", async () => {
     await writeFile(file, "{not json");
 
-    expect(await readSettings(file, defaults)).toEqual(defaults);
+    expect(await readSettings(file)).toBeNull();
   });
 
-  it.each(['{"dataDir":42}', "{}", "null"])(
-    "returns defaults when dataDir is not a string: %s",
+  it.each(['{"dataDir":42}', '{"dataDir":""}', "{}", "null"])(
+    "returns null when dataDir is not a usable string: %s",
     async (contents) => {
       await writeFile(file, contents);
 
-      expect(await readSettings(file, defaults)).toEqual(defaults);
+      expect(await readSettings(file)).toBeNull();
     },
   );
 
@@ -42,7 +40,7 @@ describe("settings", () => {
     await writeSettings(file, { dataDir: "/first" });
     await writeSettings(file, { dataDir: "/second" });
 
-    expect(await readSettings(file, defaults)).toEqual({ dataDir: "/second" });
+    expect(await readSettings(file)).toEqual({ dataDir: "/second" });
     expect(await readdir(root)).toEqual(["settings.json"]);
   });
 });

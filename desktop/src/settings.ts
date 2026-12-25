@@ -4,20 +4,17 @@ export interface Settings {
   dataDir: string;
 }
 
-/** Read settings, falling back to `defaults` if the file cannot be used. */
-export async function readSettings(
-  file: string,
-  defaults: Settings,
-): Promise<Settings> {
+/** Read settings, or null if there is no file or it cannot be used. */
+export async function readSettings(file: string): Promise<Settings | null> {
   try {
     const parsed = JSON.parse(
       await readFile(file, "utf8"),
     ) as Partial<Settings> | null;
-    return typeof parsed?.dataDir === "string"
+    return typeof parsed?.dataDir === "string" && parsed.dataDir
       ? { dataDir: parsed.dataDir }
-      : defaults;
+      : null;
   } catch {
-    return defaults;
+    return null;
   }
 }
 

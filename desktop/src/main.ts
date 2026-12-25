@@ -1,4 +1,5 @@
 import path from "node:path";
+import { setImmediate, setTimeout } from "node:timers/promises";
 import { app, BrowserWindow, dialog, Menu, protocol, shell } from "electron";
 import electronUpdater from "electron-updater";
 import { createDesktopApi, type DesktopApi } from "./api";
@@ -11,11 +12,20 @@ const APP_URL = "rackula://app/";
 const BLANK_URL = "rackula://app/__desktop/blank";
 /** Chromium's code for a cancelled navigation, which is not a failure. */
 const ERR_ABORTED = -3;
+/** How long a quit waits for running API requests. */
+const QUIT_WAIT_MS = 10_000;
+/**
+ * What the web app uses: the Copy buttons, and reading and writing the files
+ * that the user picks in its Open and Save dialogs. All else is denied.
+ */
+const ALLOWED_PERMISSIONS = ["clipboard-sanitized-write", "fileSystem"];
 
 /** Set by automated tests. Fixes the data folder for this run. */
 const fixedDataDir = process.env.RACKULA_DESKTOP_DATA_DIR;
 
 let win: BrowserWindow | undefined;
+/** Set once the API has started. */
+let runningApi: DesktopApi | undefined;
 /** True during startup and while changing the data folder. */
 let busy = true;
 /** Set while leaving the app page to change the data folder. */
@@ -32,6 +42,27 @@ function quitWithError(error: unknown): void {
   if (win?.isDestroyed()) return;
   showError("Rackula has to close", error);
   app.quit();
+}
+
+let quitWait: "none" | "waiting" | "over" = "none";
+
+/** Hold the quit while requests are running, so no layout file is cut short. */
+function waitForRequests(event: Electron.Event): void {
+  const api = runningApi;
+  if (!api || api.isIdle() || quitWait === "over") return;
+  event.preventDefault();
+  if (quitWait === "waiting") return;
+  quitWait = "waiting";
+  void Promise.race([api.waitUntilIdle(), setTimeout(QUIT_WAIT_MS)]).then(
+    () => {
+      quitWait = "over";
+      if (!api.isIdle()) {
+        // A read or write stuck in the system blocks every normal exit.
+        app.once("quit", () => process.kill(process.pid, "SIGKILL"));
+      }
+      app.quit();
+    },
+  );
 }
 
 async function pickFolder(
@@ -51,17 +82,20 @@ async function pickFolder(
 
 /** Start the API, offering another folder for as long as one cannot be used. */
 async function openDataFolder(
-  savedDir: string,
+  firstDir: string,
+  createFirst: boolean,
 ): Promise<{ api: DesktopApi; dataDir: string } | null> {
-  let dataDir = savedDir;
+  let dataDir = firstDir;
+  let create = createFirst;
   for (;;) {
     try {
-      return { api: await createDesktopApi(dataDir), dataDir };
+      return { api: await createDesktopApi(dataDir, { create }), dataDir };
     } catch (error) {
       showError("Rackula cannot open its data folder", error);
       const picked = fixedDataDir ? undefined : await pickFolder(dataDir);
       if (!picked) return null;
       dataDir = picked;
+      create = false;
     }
   }
 }
@@ -79,6 +113,14 @@ function createWindow(): BrowserWindow {
   });
   const { webContents } = window;
 
+  webContents.session.setPermissionRequestHandler(
+    (_webContents, permission, callback) =>
+      callback(ALLOWED_PERMISSIONS.includes(permission)),
+  );
+  webContents.session.setPermissionCheckHandler((_webContents, permission) =>
+    ALLOWED_PERMISSIONS.includes(permission),
+  );
+
   webContents.on("will-navigate", (event) => {
     if (!event.url.startsWith(APP_URL)) event.preventDefault();
   });
@@ -93,20 +135,29 @@ function createWindow(): BrowserWindow {
 
   // Electron shows no dialog of its own when the page objects to unloading:
   // the close or reload would just silently not happen.
+  // The save may be running or failing, so the wording has to fit both.
   webContents.on("will-prevent-unload", (event) => {
-    if (leaving) {
-      leaving.refused = true;
-      return;
-    }
     const choice = dialog.showMessageBoxSync(window, {
       type: "warning",
-      message: "Your latest changes are still being saved.",
-      buttons: ["Stay", "Leave anyway"],
+      ...(leaving
+        ? {
+            message: "Some changes are not saved to the current folder yet.",
+            detail:
+              "If you change folders now, Rackula sets them aside and restores them when you switch back to this folder. Recently added images may be lost.",
+            buttons: ["Stay", "Change anyway"],
+          }
+        : {
+            message: "Some changes are not saved to the data folder yet.",
+            detail:
+              "If you leave now, Rackula will try to restore them next time it opens. Recently added images may be lost.",
+            buttons: ["Stay", "Leave anyway"],
+          }),
       defaultId: 0,
       cancelId: 0,
     });
     // Preventing this event lets the page unload.
     if (choice === 1) event.preventDefault();
+    else if (leaving) leaving.refused = true;
   });
 
   // Covers reloads. While busy, whoever called loadURL reports the failure.
@@ -121,9 +172,33 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
+/**
+ * Load `url`, also if the user reloads meanwhile. A reload cancels this load
+ * and may bring back the previous page instead, so load `url` again.
+ */
+async function loadPage(window: BrowserWindow, url: string): Promise<void> {
+  for (;;) {
+    try {
+      return await window.loadURL(url);
+    } catch (error) {
+      const aborted = (error as { errno?: number }).errno === ERR_ABORTED;
+      if (
+        !aborted ||
+        leaving?.refused ||
+        window.isDestroyed() ||
+        !window.webContents.isLoadingMainFrame()
+      ) {
+        throw error;
+      }
+      // Still inside the event that started the reload. Let it finish first.
+      await setImmediate();
+    }
+  }
+}
+
 /** Load the app and forget the blank page, so Back cannot return to it. */
 async function loadAppPage(window: BrowserWindow): Promise<void> {
-  await window.loadURL(APP_URL);
+  await loadPage(window, APP_URL);
   window.webContents.navigationHistory.clear();
 }
 
@@ -132,7 +207,7 @@ async function leaveAppPage(window: BrowserWindow): Promise<boolean> {
   const attempt = { refused: false };
   leaving = attempt;
   try {
-    await window.loadURL(BLANK_URL);
+    await loadPage(window, BLANK_URL);
     return true;
   } catch (error) {
     // Electron emits will-prevent-unload before it rejects the load.
@@ -183,16 +258,22 @@ function buildMenu(changeDataFolder: () => void): Menu {
 
 async function start(): Promise<void> {
   const settingsFile = path.join(app.getPath("userData"), "settings.json");
-  const defaults = { dataDir: path.join(app.getPath("documents"), "Rackula") };
-  const savedDir =
-    fixedDataDir || (await readSettings(settingsFile, defaults)).dataDir;
+  const savedDir = fixedDataDir
+    ? undefined
+    : (await readSettings(settingsFile))?.dataDir;
 
-  const opened = await openDataFolder(savedDir);
+  // Only a folder that was never used may be created.
+  const opened = await openDataFolder(
+    savedDir ??
+      (fixedDataDir || path.join(app.getPath("documents"), "Rackula")),
+    savedDir === undefined,
+  );
   if (!opened) {
     app.quit();
     return;
   }
   const { api } = opened;
+  runningApi = api;
   let { dataDir } = opened;
 
   protocol.handle(
@@ -219,9 +300,10 @@ async function start(): Promise<void> {
     } catch (error) {
       if (window.isDestroyed()) return;
       try {
-        await api.setDataDir(oldDir);
+        // The old folder may be read-only: that can be why the user switches.
+        await api.setDataDir(oldDir, { readOnly: true });
         // If the app page failed to load, its error page has no storage access.
-        await window.loadURL(BLANK_URL);
+        await loadPage(window, BLANK_URL);
         await swapWorkingCopy(window, oldDir);
         if (saved) await writeSettings(settingsFile, { dataDir: oldDir });
       } finally {
@@ -237,14 +319,7 @@ async function start(): Promise<void> {
     try {
       const newDir = await pickFolder(dataDir, window);
       if (!newDir || newDir === dataDir) return;
-      if (await leaveAppPage(window)) {
-        await switchDataFolder(newDir);
-      } else {
-        await dialog.showMessageBox(window, {
-          type: "info",
-          message: "Save your changes before changing the data folder.",
-        });
-      }
+      if (await leaveAppPage(window)) await switchDataFolder(newDir);
     } catch (error) {
       quitWithError(error);
     } finally {
@@ -256,9 +331,12 @@ async function start(): Promise<void> {
 
   // The folder can change without the menu: picked above, a lost settings
   // file, or a crash during a switch. So check the working copy every time.
-  await window.loadURL(BLANK_URL);
+  await loadPage(window, BLANK_URL);
   await swapWorkingCopy(window, dataDir);
-  if (dataDir !== savedDir) await writeSettings(settingsFile, { dataDir });
+  // Saved on the first start too, so a later start knows the folder was used.
+  if (!fixedDataDir && dataDir !== savedDir) {
+    await writeSettings(settingsFile, { dataDir });
+  }
   window.show();
   await loadAppPage(window);
   busy = false;
@@ -268,6 +346,10 @@ async function start(): Promise<void> {
     void startUpdateChecks(electronUpdater.autoUpdater, console.error);
   }
 }
+
+// Windows shows notifications only for an app with the appId in
+// electron-builder.yml.
+app.setAppUserModelId("la.racku.desktop");
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -283,11 +365,14 @@ protocol.registerSchemesAsPrivileged([
 
 if (app.requestSingleInstanceLock()) {
   app.on("second-instance", () => {
-    if (win?.isMinimized()) win.restore();
-    win?.focus();
+    // The window is gone while a quit waits for requests.
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
   });
   // Also on macOS, where apps usually stay open without a window.
   app.on("window-all-closed", () => app.quit());
+  app.on("will-quit", waitForRequests);
   app.whenReady().then(start).catch(quitWithError);
 } else {
   app.quit();
