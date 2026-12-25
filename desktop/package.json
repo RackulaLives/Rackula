@@ -1,5 +1,5 @@
 {
-  "name": "@rackula/desktop",
+  "name": "rackula-desktop",
   "productName": "Rackula",
   "version": "0.0.0",
   "description": "Drag and drop rack visualizer",

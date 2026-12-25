@@ -3,6 +3,9 @@ productName: Rackula
 icon: ../static/brand/logo-mark-512.png
 directories:
   output: release
+# No spaces or slashes: uploading to GitHub renames files with spaces, which
+# would break the download URLs in latest*.yml.
+artifactName: ${productName}-${version}-${arch}.${ext}
 # electron-builder packs production dependencies unless they are excluded.
 # dist/main.mjs already contains them.
 files:
