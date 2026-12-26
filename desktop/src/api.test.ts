@@ -175,6 +175,18 @@ describe("going back to the previous folder", () => {
     },
   );
 
+  it("fails if that folder is a file by now", async () => {
+    const api = await createDesktopApi(folderA);
+    await api.setDataDir(folderB);
+    await rm(folderA, { recursive: true });
+    await writeFile(folderA, "");
+
+    await expect(api.setDataDir(folderA, { readOnly: true })).rejects.toThrow(
+      folderA,
+    );
+    expect(process.env.DATA_DIR).toBe(folderB);
+  });
+
   it("fails if that folder is missing by now", async () => {
     const api = await createDesktopApi(folderA);
     await api.setDataDir(folderB);

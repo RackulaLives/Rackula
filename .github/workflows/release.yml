@@ -645,6 +645,11 @@ jobs:
   publish-desktop:
     name: "Publish desktop app"
     needs: [validate, build-desktop, promote-github]
+    # One at a time across tags. Otherwise two releases could both read the
+    # current latest, and the older one could take that mark from the newer.
+    concurrency:
+      group: publish-desktop
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions: {}

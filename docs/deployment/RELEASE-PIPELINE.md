@@ -94,7 +94,7 @@ gh release view <bad> --repo RackulaLives/rackula-desktop --json assets --jq '.a
   | xargs -n 1 gh release delete-asset <bad> --yes --repo RackulaLives/rackula-desktop
 ```
 
-Keep the empty release itself. While it exists, re-running that tag's release jobs publishes nothing. If you delete it, a re-run would publish the bad version again.
+Keep the empty release itself. `publish-desktop` stops without uploading anything when it finds a published release for the tag, and a prerelease counts as published, so re-running that tag's release jobs does not bring the files back. If you delete it, a re-run would publish the bad version again.
 
 New downloads, and apps that have not downloaded the bad version, get the previous version. Apps that have installed the bad version stay on it until a fix is released, because the app does not downgrade. Apps that have only downloaded it still install it when they quit.
 

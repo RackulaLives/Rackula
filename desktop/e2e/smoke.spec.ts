@@ -40,6 +40,8 @@ async function launch(
 ): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await _electron.launch({
     executablePath: findExecutable(),
+    // Playwright adds --no-sandbox on Linux without this. Users get the sandbox.
+    chromiumSandbox: true,
     args: [`--user-data-dir=${userDataDir}`],
     env: { ...process.env, RACKULA_DESKTOP_DATA_DIR: dataDir },
   });

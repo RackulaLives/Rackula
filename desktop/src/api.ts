@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, rmdir } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createApp } from "../../api/src/app";
 import { desktopApiEnv } from "./api-env";
@@ -28,7 +28,10 @@ export async function prepareDataDir(
 ): Promise<void> {
   try {
     if (create) await mkdir(dataDir, { recursive: true });
-    if (readOnly) return await access(dataDir);
+    if (readOnly) {
+      await readdir(dataDir);
+      return;
+    }
     // Probe with a real write: fs.access does not check ACLs on Windows.
     await rmdir(await mkdtemp(join(dataDir, ".rackula-write-test-")));
   } catch (error) {
