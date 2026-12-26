@@ -89,7 +89,7 @@ nginx has no `client_max_body_size`, so its 1MB default rejects larger images be
 
 ### Read an image
 
-`GET /assets/:layoutId/images/:hash`. Returns the bytes with `Cache-Control: private, max-age=31536000, immutable`. The hash must be exactly 64 lowercase hex characters. The route must be registered so that the existing `/:layoutId/:deviceSlug/:face` route does not capture it.
+`GET /assets/:layoutId/images/:hash`. Returns the bytes with `Cache-Control: private, no-cache` and the hash as the `ETag`. The browser checks with the server before reusing its copy, so an image is not sent again, and someone who has logged out cannot read it from the cache. The hash must be exactly 64 lowercase hex characters. The route must be registered so that the existing `/:layoutId/:deviceSlug/:face` route does not capture it.
 
 ### Import old images
 
@@ -98,6 +98,7 @@ nginx has no `client_max_body_size`, so its 1MB default rejects larger images be
 - It does not change the layout or the old files, and can be repeated safely.
 - It succeeds completely or fails. If any old file cannot be read, it returns an error and the client does not convert.
 - It takes the content type from the stored extension, which was set from the sniffed bytes at upload.
+- It includes an image that an old tab has just deleted and not yet uploaded again, as long as the layout still has that device or type. Tabs from before step 1 of the rollout delete each image before uploading it. From step 2, the old `DELETE` route sets the file aside instead of removing it, and the old listing and read routes ignore it. A file set aside is removed with the other old image files.
 
 Doing this on the server means conversion does not depend on the browser downloading and re-uploading each image, does not use up the write rate limit (30 per minute by default), and cannot run with images still loading.
 
@@ -127,7 +128,7 @@ The client sends this upload with `PUT`. Today it uses `POST`, which nginx does 
 Filesystem:
 
 - Image upload, import, snapshot upload, layout delete, layout save and cleanup all take the per-layout lock. The folder name contains the layout name, so an upload outside the lock could recreate a folder that a save has just renamed, leaving two folders for one layout.
-- The layout file is written to a temporary file and renamed. When the layout name changes, the old file is removed only after the new one is in place. Today it is removed first, so a crash can leave no layout.
+- The layout file is written to a temporary file and renamed. When the layout name changes, the old file is removed only after the new one is in place. Today it is removed first, so a crash can leave no layout. A crash between those two steps leaves both files, so the reader takes the one with the newest modified time, and the next save removes the other. The save already guarantees that a new file is newer than the one it replaces.
 
 R2:
 
@@ -169,7 +170,7 @@ Special cases:
 
 - New layout. The server has nowhere to put images yet, so uploads return 404. Save the layout without those images, upload, then save again with the full list. The layout counts as saved only after the second save.
 - 422, or `missingImages` in the response. Upload again if the bytes are in memory. If they are not, the picture is gone from the server: drop it from the list and warn, naming the device.
-- 507. Show the message about the image limit. Save the layout edits with the list that was last saved, and stay unsaved.
+- 507. Show the message about the image limit. Save the layout edits with the last saved list, leaving out devices and types that are no longer in the layout, and stay unsaved.
 - 409. Import, then save with the marker.
 - 426. Show a persistent message to reload the app.
 
@@ -223,7 +224,12 @@ Old image files are deleted when the layout is converted and every retained snap
 
 To bound storage, a layout keeps at most `RACKULA_MAX_ASSETS_PER_LAYOUT` unused images. Past that, the oldest unused ones are deleted without waiting. This never refuses an upload, so it cannot block a save. It does not apply when the limit is 0.
 
-On R2, one window remains: a save that names an unused image at the moment cleanup deletes it, a day or more after it dropped out. The post-write re-check covers it. The filesystem has no such window because cleanup holds the lock.
+The filesystem driver runs cleanup inside the layout lock, so no save can overlap it. R2 has no lock and no conditional delete, so there deletion takes two stages:
+
+1. After 24 hours unused, the image is marked for deletion in the unused-image record, using a conditional write. From then on, a save that names it is answered as if it were missing, and uploading it again stores it and removes the mark.
+2. At least an hour later, longer than any request can run, a later cleanup checks again that the mark is still there and that no retained version names the image, and deletes it.
+
+A save that checked the image before the mark was set has finished by the second stage, so the second check sees it. What remains is an upload of the same image that lands between the second check and the delete. The re-check after the layout write catches that when the delete has finished, and the client uploads the image again. The rest is accepted: it needs a delete that is still running after a whole upload and save, for an image nobody has used for a day.
 
 ## How the open findings are covered
 
@@ -250,7 +256,7 @@ Each step is its own PR and leaves main releasable, since every push to main dep
 3. App. References, saving, retrying, working copy, import, snapshot restore, export and the mismatch messages. The old image write routes return 410 for converted layouts.
 4. Remove the old writes. The old image write routes return 410 for every layout, and the client code for them is deleted.
 
-Step 1 must be in a release before step 3 ships. Tabs from before step 1 delete each image before uploading it, so one that is mid-save during an import could cause that image to be missed.
+Step 1 must be in a release before step 3 ships, so that few tabs still delete images before uploading them. The import route covers the ones that do.
 
 Release notes for step 3 must say:
 
@@ -269,11 +275,13 @@ Shared storage contract (`api/src/storage/storage-contract.ts`), run on both dri
 - A save without the header, or without the marker, over a converted layout is refused and the stored layout is unchanged.
 - A save with the new header and no base snapshots the stored copy.
 - Import returns every old image, changes nothing else, and fails as a whole if one file cannot be read.
+- Import returns an image that an old tab has deleted but not uploaded again, and not one whose device or type has left the layout.
 - An over-limit layout can convert and save, but cannot add an image.
 - Cleanup keeps images named by the current layout, a snapshot or the backup, and images unused for less than 24 hours.
 - Cleanup deletes nothing when a retained version cannot be parsed.
+- R2 only: an image marked for deletion is kept if a save names it before the second stage.
 - Two saves changing the same image leave a layout that names the winner's image, and a snapshot that names the loser's.
-- Filesystem only: an upload during a rename leaves one folder, and a crash between writing and removing the old file leaves a readable layout.
+- Filesystem only: an upload during a rename leaves one folder, and a crash between writing the new file and removing the old one loads the new version.
 
 Client:
 

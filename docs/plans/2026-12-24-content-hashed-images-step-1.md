@@ -20,6 +20,13 @@
 - Commit with `git commit -s`, format `type: description`, with a `Co-Authored-By` trailer.
 - Check that git hooks run in the worktree before the first push. `git rev-parse --git-path hooks` must name a directory that exists. In an earlier worktree it did not, and nothing was checked.
 
+## Changes made while building
+
+The PRs are the record where they differ from the tasks below.
+
+- Task 2: `saveLayoutToServer` reports the stored version through an `onCommitted` callback before it writes any image, instead of on the error. Waiting for the images left overlapping saves with an older base. The base lives in memory until the save finishes, never moves backwards, and is not changed by a save that started before the layout was reopened.
+- Task 4: nginx also needed `proxy_request_buffering off`. With only the size limit, a 5MB image filled the 5MB `/tmp`. The check is a script that CI runs on the built image, not a manual run.
+
 ## Review Focus
 
 - A save still in flight when the user restores a snapshot: the version it saved must still be backed up. (Task 3)
@@ -94,7 +101,7 @@ In the `asset quota` block of `storage-quota-middleware.test.ts`, add `"allows r
 
 Run: `npx vitest run src/tests/save-layout-to-server.test.ts` Expected: both new tests FAIL, each showing an extra `DELETE` of `front`.
 
-Run: `cd api && bun test src/security/storage-quota-middleware.test.ts` Expected: PASS. The server already allows this. If it fails, stop: the client fix is not safe.
+Run: `(cd api && bun test src/security/storage-quota-middleware.test.ts)` Expected: PASS. The server already allows this. If it fails, stop: the client fix is not safe.
 
 - [ ] **Step 4: Remove the delete before each upload in `reconcileServerAssets`**
 
@@ -213,7 +220,7 @@ it("creating a layout with base 'none' takes no snapshot", async () => {
 });
 ```
 
-Run: `cd api && bun test src/snapshots.test.ts` Expected: PASS without a server change, because both drivers compare the value as text. This means the fix also works against servers that have not updated.
+Run: `(cd api && bun test src/snapshots.test.ts)` Expected: PASS without a server change, because both drivers compare the value as text. This means the fix also works against servers that have not updated.
 
 - [ ] **Step 2: Write the failing client tests**
 
@@ -275,7 +282,7 @@ it("allows uploads up to the API's 5MB image limit", () => {
 });
 ```
 
-Run: `cd api && bun test src/deploy-config.test.ts` Expected: FAIL for both configs.
+Run: `(cd api && bun test src/deploy-config.test.ts)` Expected: FAIL for both configs.
 
 - [ ] **Step 3: Add `client_max_body_size 5m;` to `location /api/` in both files**
 
@@ -283,7 +290,7 @@ Add a one-line comment that it matches `MAX_SIZE` in `api/src/storage/asset-vali
 
 - [ ] **Step 4: Verify**
 
-Run: `cd api && bun test src/deploy-config.test.ts` Expected: PASS.
+Run: `(cd api && bun test src/deploy-config.test.ts)` Expected: PASS.
 
 Rebuild the frontend image and repeat the upload from Step 1. Expected: `200`. A 6MB file is still refused with `413`.
 
@@ -323,7 +330,7 @@ Give `postSnapshot` in `snapshots.test.ts` an optional final parameter `method: 
 - `"stores an uploaded copy sent with PUT"`: same assertions as the existing successful `POST` test.
 - `"refuses PUT without the write token"`: with `RACKULA_API_WRITE_TOKEN: TEST_TOKEN` and no header, expect `401`. With `Authorization: Bearer wrong-token`, expect `403`.
 
-Run: `cd api && bun test src/snapshots.test.ts` Expected: the first FAILS with `404`. The second already passes, because the token check runs before routing.
+Run: `(cd api && bun test src/snapshots.test.ts)` Expected: the first FAILS with `404`. The second already passes, because the token check runs before routing.
 
 - [ ] **Step 2: Register the existing handler for both methods in `layouts.ts`**
 
@@ -333,7 +340,7 @@ Update the `uploadSnapshot` test that checks the request method to expect `"PUT"
 
 - [ ] **Step 4: Run the tests**
 
-Run: `cd api && bun test src/snapshots.test.ts && bun run test:workers`, then `npx vitest related --run src/lib/storage/api.ts` Expected: PASS.
+Run: `(cd api && bun test src/snapshots.test.ts && bun run test:workers)`, then `npx vitest related --run src/lib/storage/api.ts` Expected: PASS.
 
 - [ ] **Step 5: Commit** as `fix: send snapshot uploads with PUT so the proxy adds the write token`
 
