@@ -21,6 +21,7 @@ jobs:
   # PRs. Fail closed: an API error, or a file list shorter than the PR's
   # changed_files count (the files API caps at 3000), counts as a code change.
   # workflow_dispatch and workflow_call have no PR, so they always run.
+  # The desktop output says the same about files the desktop app is built from.
   changes:
     name: detect code changes
     runs-on: ubuntu-latest
@@ -29,6 +30,7 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      desktop: ${{ steps.filter.outputs.desktop }}
     steps:
       - id: filter
         env:
@@ -39,6 +41,7 @@ jobs:
           set -euo pipefail
           if [ -z "$PR_NUMBER" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           is_docs() {
@@ -47,20 +50,30 @@ jobs:
               *) return 1 ;;
             esac
           }
+          is_desktop() {
+            case "$1" in
+              desktop/* | api/* | src/* | static/* | deploy/security-headers.conf | index.html | login.html | svelte.config.js | package.json | package-lock.json | tsconfig.json | vite.config.ts) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
           expected=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.changed_files')
           gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" \
             --jq '.[] | [.filename, (.previous_filename // "")] | @tsv' > "$RUNNER_TEMP/files.tsv"
           listed=$(wc -l < "$RUNNER_TEMP/files.tsv" | tr -d ' ')
           code=false
+          desktop=false
           if ! [[ "$expected" =~ ^[0-9]+$ ]] || [ "$listed" -eq 0 ] || [ "$listed" -lt "$expected" ]; then
             code=true
+            desktop=true
           fi
           while IFS=$'\t' read -r path prev; do
             if ! is_docs "$path"; then code=true; fi
             if [ -n "$prev" ] && ! is_docs "$prev"; then code=true; fi
+            if is_desktop "$path" || is_desktop "$prev"; then desktop=true; fi
           done < "$RUNNER_TEMP/files.tsv"
-          echo "Changed files listed: $listed of $expected; code=$code"
+          echo "Changed files listed: $listed of $expected; code=$code; desktop=$desktop"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
 
   # A prettier reformat cannot change behaviour, rendering, or a11y, so when the
   # rackula-format-bot pushes a "chore: prettier auto-format" commit, only the
@@ -136,6 +149,75 @@ jobs:
       - name: Run R2 storage contract (workers pool)
         working-directory: api
         run: npx vitest run --config vitest.workers.config.ts
+
+  # Package the Electron app on Linux and drive it, so a change that breaks it
+  # fails here and not at release time. macOS and Windows are built only by
+  # release.yml. Not a required check.
+  desktop:
+    name: desktop (tests + packaged app smoke)
+    needs: [changes, detect]
+    # Fail open like the api job: skip only on a PR confirmed to be docs-only or
+    # to leave the desktop app's inputs alone, or on a confirmed autoformat commit.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.desktop != 'false' && !(needs.detect.result == 'success' && needs.detect.outputs.autoformat == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - name: Build web app
+        run: |
+          npm ci
+          npm run build
+
+      # The desktop app bundles the API.
+      - name: Install API dependencies
+        working-directory: api
+        run: bun install --frozen-lockfile
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Typecheck desktop
+        working-directory: desktop
+        run: npm run typecheck
+
+      - name: Run desktop tests
+        working-directory: desktop
+        run: npx vitest run
+
+      - name: Package desktop app
+        working-directory: desktop
+        run: |
+          npm run build
+          npx electron-builder --linux dir --publish never
+
+      # Ubuntu 24.04 blocks the unprivileged user namespaces that Chromium's
+      # sandbox needs. Allow them rather than run the app with --no-sandbox.
+      - name: Allow the Chromium sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Smoke test packaged app
+        working-directory: desktop
+        run: xvfb-run npm run e2e
 
   validate:
     name: validate

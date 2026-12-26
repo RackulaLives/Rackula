@@ -1,0 +1,48 @@
+appId: la.racku.desktop
+productName: Rackula
+icon: ../static/brand/logo-mark-512.png
+directories:
+  output: release
+# No spaces or slashes: uploading to GitHub renames files with spaces, which
+# would break the download URLs in latest*.yml.
+artifactName: ${productName}-${version}-${arch}.${ext}
+# electron-builder packs production dependencies unless they are excluded.
+# dist/main.mjs already contains them.
+files:
+  - dist/**
+  - app/**
+  - package.json
+  - "!node_modules/**"
+# Other software must not run code as Rackula through these variables.
+# Playwright needs the inspect arguments, so that fuse stays on.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  # Changing fuses breaks the ad-hoc signature, and Apple silicon refuses to
+  # start such an app. Renew it for builds that are not signed afterwards.
+  resetAdHocDarwinSignature: true
+mac:
+  target:
+    - target: dmg
+      arch: universal
+    - target: zip
+      arch: universal
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  notarize: true
+win:
+  target: nsis
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Development
+  executableName: rackula
+  maintainer: RackulaLives <RackulaLives@users.noreply.github.com>
+deb:
+  packageName: rackula
+publish:
+  provider: github
+  owner: RackulaLives
+  repo: rackula-desktop

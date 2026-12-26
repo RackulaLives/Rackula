@@ -30,6 +30,10 @@ If you just want to try Rackula (layouts stored in browser only):
 docker run -d -p 8080:8080 ghcr.io/rackulalives/rackula:latest
 ```
 
+### Desktop App
+
+If you only use Rackula on one computer, the [desktop app](../../README.md#desktop-app) needs no Docker and no server. Its data folder has the same format as `/data`, so you can copy layout folders between the two. On the server, they must be owned by UID 1001. Do not let the app and a server write to the same folder at the same time.
+
 ---
 
 ## What You Get
