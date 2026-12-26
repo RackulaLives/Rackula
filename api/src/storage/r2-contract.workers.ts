@@ -77,24 +77,6 @@ describe("R2 driver specifics", () => {
     }
   });
 
-  it("replaces the kept copy when an upload is repeated with once", async () => {
-    const driver = createR2Driver(bucket);
-    await driver.saveLayout(layoutYaml("Repeat"), ID);
-    const copies = [0, 1, 2, 3, 4].map((n) => layoutYaml(`copy-${n}`));
-    for (const copy of copies) {
-      await driver.saveSnapshot(ID, copy, { once: true });
-    }
-
-    await driver.saveSnapshot(ID, copies[4]!, { once: true });
-
-    const kept = await Promise.all(
-      ((await driver.listSnapshots(ID)) ?? []).map((snapshot) =>
-        driver.getSnapshot(ID, snapshot.filename),
-      ),
-    );
-    expect(kept.sort()).toEqual(copies);
-  });
-
   it("counts layouts via prefix listing", async () => {
     const driver = createR2Driver(bucket);
     expect(await driver.countLayouts()).toBe(0);

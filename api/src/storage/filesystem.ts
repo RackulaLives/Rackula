@@ -356,32 +356,19 @@ export async function getPreCarrierBackup(
 
 /**
  * Store an uploaded losing copy as a snapshot for a layout
- * Returns null when the layout does not exist. With `once`, a kept snapshot
- * with the same content is replaced, so repeating an upload does not push out
- * an older one. The layout lock makes that hold for uploads that overlap.
+ * Returns null when the layout does not exist
  */
 export async function saveSnapshot(
   uuid: string,
   yamlContent: string,
-  options?: { once?: boolean },
 ): Promise<{ filename: string } | null> {
-  return await withLayoutLock(uuid.toLowerCase(), async () => {
-    const folder = await findFolderByUuid(uuid);
-    if (!folder) {
-      return null;
-    }
+  const folder = await findFolderByUuid(uuid);
+  if (!folder) {
+    return null;
+  }
 
-    if (options?.once) {
-      for (const { filename } of (await listSnapshots(uuid)) ?? []) {
-        if ((await getSnapshot(uuid, filename)) === yamlContent) {
-          await rm(join(folder, SNAPSHOTS_DIR, filename), { force: true });
-        }
-      }
-    }
-
-    const filename = await writeSnapshot(folder, yamlContent);
-    return { filename };
-  });
+  const filename = await writeSnapshot(folder, yamlContent);
+  return { filename };
 }
 
 /**

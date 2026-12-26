@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Check that the frontend image's nginx passes image uploads of up to 5MB (the
 # API's limit) through to the API, refuses larger ones, and passes on the API's
-# own refusals (#3765).
+# own refusals. Also check which requests get the write token (#3765).
 #
 # Runs the image with the read-only root and tmpfs sizes of docker-compose.yml:
 # nginx can fail an upload by running out of temporary space as well as by its
 # own size limit. A stub stands in for the API and answers with the number of
 # bytes it received.
 #
-# Usage: FRONTEND_IMAGE=<image> bash scripts/smoke-upload-size.sh
+# Usage: FRONTEND_IMAGE=<image> bash scripts/smoke-proxy.sh
 # Needs Linux (host networking), docker, curl and python3.
 set -euo pipefail
 
@@ -41,7 +41,13 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
         self.wfile.flush()
 
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.reply(200, self.headers.get("Authorization", "none").encode())
+
     def do_PUT(self):
+        if self.path.startswith("/layouts/"):
+            return self.do_POST()
         size = int(self.headers["Content-Length"])
         if "/full/" in self.path:
             # The API refuses a full layout before reading the image. Like Bun,
@@ -67,6 +73,7 @@ docker run -d --name "$container" --network host --read-only \
   --tmpfs /etc/nginx/conf.d:size=1M,uid=101,gid=101 \
   -e API_HOST=127.0.0.1 -e API_PORT="$API_PORT" \
   -e RACKULA_LISTEN_PORT="$WEB_PORT" \
+  -e API_WRITE_TOKEN=smoke-token \
   "$FRONTEND_IMAGE" >/dev/null
 
 ready=false
@@ -126,6 +133,26 @@ else
   echo "FAIL: $((LIMIT + 1)) bytes, expected 413, got '$result'"
   failed=1
 fi
+
+# expect_auth <method> <content type> <Authorization the API should see>
+expect_auth() {
+  local got
+  got="$(curl -sS --max-time 60 -X "$1" -H "Content-Type: $2" --data 'name: x' \
+    "http://127.0.0.1:${WEB_PORT}/api/layouts/layout/snapshots" || true)"
+  if [ "$got" = "$3" ]; then
+    echo "ok: $1 $2 reached the API with authorization: $3"
+  else
+    echo "FAIL: $1 $2, expected authorization '$3', got '$got'"
+    failed=1
+  fi
+}
+expect_auth PUT text/yaml "Bearer smoke-token"
+expect_auth POST text/yaml "Bearer smoke-token"
+expect_auth POST "text/yaml; charset=utf-8" "Bearer smoke-token"
+# Content types another site can send without a preflight.
+expect_auth POST text/plain none
+expect_auth POST "text/plain; x=text/yaml" none
+expect_auth POST application/x-www-form-urlencoded none
 
 if [ "$failed" -ne 0 ]; then
   docker logs "$container" 2>&1 | tail -20

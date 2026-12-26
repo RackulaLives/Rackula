@@ -6,17 +6,20 @@
 # logic in one, check if the other needs the same change.
 
 # Authorization header handling for API proxying.
-# - If API_WRITE_TOKEN is configured and request method is PUT/DELETE,
+# - If API_WRITE_TOKEN is configured and the request is a storage write,
 #   inject "Bearer <token>" for upstream write-route auth.
 # - Otherwise preserve any incoming Authorization header.
 # This avoids per-request `if` usage and limits token injection to write methods.
 # Note: Authorization headers are not logged by default nginx access log formats.
-# POST is left out on purpose: the API skips its cross-site check for requests
-# that carry the token, and another site can send a POST without a preflight.
-map $request_method $rackula_is_write_method {
+# A POST counts only when it carries YAML, which is how the app uploads
+# snapshots. The API skips its cross-site check for requests that carry the
+# token, and another site can send a POST without a preflight, but only with a
+# form or plain-text content type.
+map "$request_method:$http_content_type" $rackula_is_write_method {
     default 0;
-    PUT 1;
-    DELETE 1;
+    "~^PUT:" 1;
+    "~^DELETE:" 1;
+    "~*^POST:text/yaml(;|$)" 1;
 }
 
 map "${API_WRITE_TOKEN}" $rackula_has_api_write_token {

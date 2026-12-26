@@ -421,22 +421,9 @@ export function createR2Driver(bucket: R2BucketLike): StorageDriver {
     return object ? object.text() : null;
   }
 
-  // R2 has no lock, so with `once` two uploads of the same content that overlap
-  // can still both be stored. A repeat after the first has finished cannot.
-  async function saveSnapshot(
-    uuid: string,
-    yamlContent: string,
-    options?: { once?: boolean },
-  ) {
+  async function saveSnapshot(uuid: string, yamlContent: string) {
     if (!(await layoutExists(uuid))) {
       return null;
-    }
-    if (options?.once) {
-      for (const { filename } of (await listSnapshots(uuid)) ?? []) {
-        if ((await getSnapshot(uuid, filename)) === yamlContent) {
-          await bucket.delete(snapshotsPrefix(uuid) + filename);
-        }
-      }
     }
     const filename = await writeSnapshot(uuid, yamlContent);
     return { filename };

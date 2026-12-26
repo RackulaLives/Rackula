@@ -142,6 +142,18 @@ describe("nginx API proxy query string preservation", () => {
       );
     });
 
+    it("adds the write token to a POST only when it carries YAML", () => {
+      const config = readFileSync(join(deployDir, file), "utf-8");
+      const map =
+        /map "\$request_method:\$http_content_type" \$rackula_is_write_method \{([^}]*)\}/.exec(
+          config,
+        )?.[1];
+      expect(map, "missing write method map").toContain(
+        '"~*^POST:text/yaml(;|$)" 1;',
+      );
+      expect(map).not.toMatch(/POST(?!:text\/yaml)/);
+    });
+
     it("allows uploads up to the API's 5MB image limit", () => {
       expect(block).toContain("client_max_body_size 5m;");
     });

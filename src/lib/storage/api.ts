@@ -727,7 +727,7 @@ export async function uploadSnapshot(
   const url = `${API_BASE_URL}/layouts/${encodeURIComponent(uuid)}/snapshots`;
   try {
     const response = await fetch(url, {
-      method: "PUT",
+      method: "POST",
       headers: { "Content-Type": "text/yaml" },
       body: yamlContent,
       signal: AbortSignal.timeout(API_TIMEOUT_MS),

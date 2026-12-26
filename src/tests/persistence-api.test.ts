@@ -246,17 +246,6 @@ describe("uploadSnapshot", () => {
     ).toBe(true);
   });
 
-  it("uploads with PUT so the proxy adds the write token", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(new Response(null, { status: 201 }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    await uploadSnapshot("11111111-1111-4111-8111-111111111111", "name: L\n");
-
-    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("PUT");
-  });
-
   it("returns false on 404 (layout unknown)", async () => {
     vi.stubGlobal(
       "fetch",

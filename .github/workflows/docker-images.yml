@@ -125,7 +125,7 @@ jobs:
               bash scripts/verify-version-alignment.sh "$APP_VERSION"
           else
             FRONTEND_IMAGE="$SMOKE_TAG" bash scripts/verify-version-alignment.sh "$APP_VERSION"
-            FRONTEND_IMAGE="$SMOKE_TAG" bash scripts/smoke-upload-size.sh
+            FRONTEND_IMAGE="$SMOKE_TAG" bash scripts/smoke-proxy.sh
           fi
 
       - name: Log in to Container Registry

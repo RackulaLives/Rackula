@@ -8,8 +8,7 @@
  * DELETE /layouts/:uuid           - Delete layout
  * GET    /layouts/:uuid/snapshots           - List pre-overwrite snapshots
  * GET    /layouts/:uuid/snapshots/:filename - Get a snapshot's YAML content
- * PUT    /layouts/:uuid/snapshots           - Upload a losing local copy as a snapshot (once per content)
- * POST   /layouts/:uuid/snapshots           - Same for older clients, stored every time
+ * POST   /layouts/:uuid/snapshots           - Upload a losing local copy as a snapshot
  * GET    /layouts/:uuid/pre-carrier-backup  - Get the durable pre-carrier-migration backup
  *
  * When accessed through nginx proxy (recommended), the same routes are
@@ -307,10 +306,8 @@ layouts.get("/:uuid/snapshots/:filename", async (c) => {
   }
 });
 
-// Upload a losing local copy as a snapshot. The web client uses PUT because
-// nginx adds the write token only to PUT and DELETE (#3765); POST stays for
-// older clients.
-layouts.on(["PUT", "POST"], "/:uuid/snapshots", async (c) => {
+// Upload a losing local copy as a snapshot
+layouts.post("/:uuid/snapshots", async (c) => {
   const uuid = c.req.param("uuid");
 
   const uuidResult = UuidSchema.safeParse(uuid);
@@ -335,13 +332,9 @@ layouts.on(["PUT", "POST"], "/:uuid/snapshots", async (c) => {
       return c.json({ error: parseResult.error }, parseResult.status);
     }
 
-    // Repeating a PUT must not push an older snapshot out, so a kept copy with
-    // the same content is replaced instead of joined by a second one.
     const result = await c
       .get("storage")
-      .saveSnapshot(uuidResult.data, yamlContent, {
-        once: c.req.method === "PUT",
-      });
+      .saveSnapshot(uuidResult.data, yamlContent);
     if (!result) {
       return c.json({ error: "Layout not found" }, 404);
     }
