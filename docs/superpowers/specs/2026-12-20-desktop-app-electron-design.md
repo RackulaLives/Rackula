@@ -73,7 +73,7 @@ The user chose approach 1.
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`. No preload unless a feature below needs one, and then only a minimal, typed bridge.
 - Block navigation and new windows to anything outside `rackula://app/`; open external links in the system browser.
 - `app.requestSingleInstanceLock()`: a second launch focuses the existing window. Two instances must never write the same folder.
-- Quitting waits, with a time limit, for API requests that are still running, so a quit cannot cut a layout file short.
+- Quitting waits up to 10 seconds for API requests that are still running, so a normal quit does not cut a layout file short. A save that is stuck for longer, or a crash, still can: the shared storage driver overwrites files in place. Making it write a temporary file and rename it is separate work, because self-hosted servers need it too.
 - Page permissions are denied except the two the web app uses: clipboard write, and file system access for its own Open and Save dialogs, and the `RunAsNode` and `NODE_OPTIONS` fuses are off, so other software cannot run code under the app's signed identity.
 
 ### Storage
@@ -83,6 +83,7 @@ The user chose approach 1.
 - The SPA keeps one global working copy in localStorage (`Rackula:autosave`, `src/lib/storage/working-copy.ts`). It must never carry one folder's layout into another. If a save is pending, in flight, or failing, a native dialog warns the user and offers "Stay" (default) or "Change anyway"; refusing outright would trap a user whose folder has become read-only. When the switch goes ahead, the working copy is set aside for the old folder and the new folder starts with its own, so nothing is carried across and nothing is deleted: a layout whose save failed comes back when the user returns to that folder (Claude's call).
 - On-disk format is exactly the server's: per-layout folders, YAML, `assets/{deviceId}/{face}.{ext}`, snapshots. A folder copied from a self-hosted `/data` opens in the app, and the reverse.
 - The server's per-asset size, per-layout asset count, and 1 MB YAML cap apply unchanged. The layout count limit is raised: the desktop sets `RACKULA_MAX_LAYOUTS=10000` (the parser's maximum, `api/src/security/config.ts:484-492`), since 100 is a shared-server guard and a desktop user owns their disk (Claude's call).
+- A set-aside working copy belongs to a folder path. If a different folder or drive takes over the same path, unsaved changes from the old one are offered there. That adds a layout and loses nothing, so it is accepted rather than marking folders with an ID file, which would change the shared format (Claude's call).
 - One writer per folder. The single-instance lock covers two copies of the app; a second writer (cloud sync client, a server sharing the folder over a NAS, another machine) is out of scope. The README warns that `~/Documents` may be cloud-synced (OneDrive Known Folder Move, iCloud Desktop and Documents) and that sync conflict copies can confuse the layout scan (Claude's call).
 
 ### Share links

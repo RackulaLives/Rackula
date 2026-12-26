@@ -41,6 +41,7 @@ declare global {
     __RACKULA_CONFIG__?: {
       storage?: string;
       env?: string;
+      /** Absolute URL without a query or fragment. Share links add `?l=`. */
       shareBaseUrl?: string;
     };
   }
