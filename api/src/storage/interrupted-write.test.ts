@@ -439,9 +439,7 @@ describe.skipIf(process.platform === "win32")("file mode", () => {
     // as owned by someone else, so chmod fails with EPERM.
     await saveLayout(layoutYaml("Lab", "o"), UUID);
     const path = join(await layoutFolder(), "lab.rackula.yaml");
-    // This umask strips bits from this mode, so the save has to try chmod.
     await chmod(path, 0o666);
-    const previousUmask = process.umask(0o022);
 
     const probe = await open(path, "r");
     const refusedChmod = spyOn(
@@ -451,12 +449,14 @@ describe.skipIf(process.platform === "win32")("file mode", () => {
       Object.assign(new Error("operation not permitted"), { code: "EPERM" }),
     );
     await probe.close();
+    // This umask strips bits from 0666, so the save has to try chmod.
+    const previousUmask = process.umask(0o022);
     try {
       await saveLayout(layoutYaml("Lab", "n"), UUID);
       expect(refusedChmod).toHaveBeenCalled();
     } finally {
-      refusedChmod.mockRestore();
       process.umask(previousUmask);
+      refusedChmod.mockRestore();
     }
 
     expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "n"));
