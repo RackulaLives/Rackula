@@ -133,7 +133,7 @@ Filesystem:
 R2:
 
 - Each attempt of the existing conditional-write loop re-runs steps 1 to 3 against the object it read.
-- After the write, the driver re-checks fingerprints that the previous version did not have. If one is missing or was marked for deletion meanwhile, the save still succeeds and the response names it in `missingImages`. The client uploads it again and saves.
+- No check is needed after the write. Cleanup forces a save in progress to check again (see "Cleanup").
 
 ### Old image routes
 
@@ -169,7 +169,7 @@ An image in the image store gains an optional saved reference: the fingerprint a
 Special cases:
 
 - New layout. The server has nowhere to put images yet, so uploads return 404. Save the layout without those images, upload, then save again with the full list. The layout counts as saved only after the second save.
-- 422, or `missingImages` in the response. Upload again if the bytes are in memory. If they are not, the picture is gone from the server: drop it from the list and warn, naming the device.
+- 422. Upload again if the bytes are in memory. If they are not, the picture is gone from the server: drop it from the list and warn, naming the device.
 - 507. Show the message about the image limit. Save the layout edits with the last saved list, leaving out devices and types that are no longer in the layout, and stay unsaved.
 - 409. Import, then save with the marker.
 - 426. Show a persistent message to reload the app.
@@ -226,12 +226,15 @@ To bound storage, a layout keeps at most `RACKULA_MAX_ASSETS_PER_LAYOUT` unused 
 
 The filesystem driver runs cleanup inside the layout lock, so no save can overlap it.
 
-R2 has no lock and no conditional delete, so there deletion takes two stages, and a marked image is never brought back:
+R2 has no lock and no conditional delete. There, cleanup makes every save in progress check its images again before it can finish:
 
-1. After 24 hours unused, or as soon as the layout is over the cap, the image is marked for deletion in the unused-image record, using a conditional write. From then on its reference counts as missing: a save or an image upload never answers with it. Uploading the same bytes again stores a new copy under a new reference, `sha256:<hash>-2`, then `-3` and so on, created only if that key is free.
-2. At least an hour later, longer than any request can run, a later cleanup reads every retained version again. If one names the image, because its save passed the check before the mark was set, the mark is removed. Otherwise the image is deleted.
+1. Mark the image for deletion in the unused-image record, using a conditional write. This happens after 24 hours unused, or as soon as the layout is over the cap. From then on its reference counts as missing: a save that names it gets 422. Uploading the same bytes again stores a new copy under a new reference, `sha256:<hash>-2`, then `-3` and so on, created only if that key is free.
+2. Rewrite the layout file with the same layout and the same `updatedAt`, changing only a comment on its last line, on the condition that it has not changed since it was read. Any save that checked its images before step 1 now fails its own conditional write, reads the layout again and repeats the check. If step 2 fails because a save got in first, go back and look at the new layout.
+3. At least an hour later, read every retained version again. If one names the image, remove the mark. Otherwise delete the image.
 
-A save that finishes after the mark cannot name the marked key, and one that checked before the mark has finished by the second stage. So nothing can come to name the key between the second check and the delete, however long the delete takes. The same check covers snapshot uploads: a reference that is marked is stored as missing, and restoring the snapshot warns about it.
+After step 2, no layout can come to name the marked image, however long a save or the delete takes. The comment is what makes this work: an R2 object's `etag` follows its content, so changing only the metadata would not stop a save in progress.
+
+The hour covers snapshots, which are not written conditionally. A save in progress can still store the version it replaced as a snapshot, and that version may name the image. If that takes more than an hour, restoring the snapshot warns that the image is missing. A snapshot upload that names a marked image is stored, and restoring it warns in the same way.
 
 ## How the open findings are covered
 
@@ -281,7 +284,9 @@ Shared storage contract (`api/src/storage/storage-contract.ts`), run on both dri
 - An over-limit layout can convert and save, but cannot add an image.
 - Cleanup keeps images named by the current layout, a snapshot or the backup, and images unused for less than 24 hours.
 - Cleanup deletes nothing when a retained version cannot be parsed.
-- R2 only: an image marked for deletion is kept if a save that started earlier names it, and uploading the same bytes after the mark returns a different reference.
+- R2 only: a save that checked its images before one was marked checks again and is refused, and uploading the same bytes after the mark returns a different reference.
+- R2 only: an image that a retained version still names after it was marked is not deleted.
+- R2 only: the cleanup rewrite keeps `updatedAt`, so the next save is not treated as a conflict.
 - Two saves changing the same image leave a layout that names the winner's image, and a snapshot that names the loser's.
 - Filesystem only: an upload during a rename leaves one folder, and a crash between writing the new file and removing the old one loads the new version.
 
