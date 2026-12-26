@@ -83,6 +83,23 @@ describe("createDesktopApi", () => {
     expect(await savedLayoutFiles(folderA)).not.toEqual([]);
   });
 
+  it("stops reading a layout once it is over the size limit", async () => {
+    const api = await createDesktopApi(folderA);
+    const megabyte = new Uint8Array(1024 * 1024).fill(32);
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(megabyte);
+        if (++sent === 50) controller.close();
+      },
+    });
+
+    const response = await api.fetch(putRequest(LAYOUT_ID, body));
+
+    expect(response.status).toBe(413);
+    expect(sent).toBeLessThan(10);
+  });
+
   it("setDataDir switches which folder is listed", async () => {
     const api = await createDesktopApi(folderA);
     const listLayouts = async () => {
