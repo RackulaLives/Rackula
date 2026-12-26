@@ -100,13 +100,18 @@ async function commitSwitch(base: string | null): Promise<SwitchResult> {
     // one, keeping the divergence-snapshot check honest mid-upload (#2608).
     setServerBaseUpdatedAt(base);
     const baseGeneration = getServerBaseGeneration();
+    const uploadedId = layoutStore.layout.metadata?.id;
     try {
       // $state.snapshot already returns a detached deep copy safe to hand off.
       await saveLayoutToServer(
         $state.snapshot(layoutStore.layout),
         getImageStore().getUserImages(),
         base,
-        (updatedAt) => advanceServerBase(updatedAt, baseGeneration),
+        (updatedAt) => {
+          // Switching tabs opens another layout without setting a new base.
+          if (getLayoutStore().layout.metadata?.id !== uploadedId) return;
+          advanceServerBase(updatedAt, baseGeneration);
+        },
       );
     } catch (error) {
       // Revert the opt-in so a failed upload leaves the user honestly in browser

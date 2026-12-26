@@ -24,9 +24,13 @@ export function setServerBaseUpdatedAt(value: string | null): void {
 }
 
 /**
- * When the open copy was last saved in full, images included, or its stored
- * time when it was opened. For display: the base can be newer while images are
- * still being written, or after one failed.
+ * The updatedAt of the open copy's last save that finished with its images, or
+ * of the copy that was opened. The base can be newer while images are still
+ * being written, or after one failed.
+ *
+ * Use this for what outlives the tab or is shown to the user. The working copy
+ * in localStorage records it, so a reload after an unfinished save still sees
+ * that the server's copy differs and the next save backs it up.
  */
 export function getServerSavedAt(): string | null {
   return serverSavedAt;

@@ -18,6 +18,7 @@ import {
   completeServerSave,
   getServerBaseGeneration,
   getServerBaseUpdatedAt,
+  getServerSavedAt,
   setServerBaseUpdatedAt,
 } from "./server-base";
 import { upsertServerLibraryItem } from "./server-library.svelte";
@@ -346,7 +347,7 @@ export function finalizeSuccessfulSave(
         changesSinceExport: layoutStore.changesSinceExport,
         hasEverExported: layoutStore.hasEverExported,
       },
-      getServerBaseUpdatedAt(),
+      getServerSavedAt(),
     );
   }
 }
@@ -757,7 +758,7 @@ export function flushSessionSave(): void {
         changesSinceExport: layoutStore.changesSinceExport,
         hasEverExported: layoutStore.hasEverExported,
       },
-      getServerBaseUpdatedAt(),
+      getServerSavedAt(),
     );
   }
 }
@@ -851,7 +852,7 @@ export function initPersistenceEffects(): void {
             changesSinceExport: layoutStore.changesSinceExport,
             hasEverExported: layoutStore.hasEverExported,
           },
-          getServerBaseUpdatedAt(),
+          getServerSavedAt(),
         );
         saveDebounceTimer = null;
         _sessionSavePending = false;

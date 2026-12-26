@@ -126,6 +126,29 @@ describe("switchToServerMode", () => {
     expect(baseDuringUpload).toBe(storedAt);
   });
 
+  it("does not give another layout the uploaded layout's version as its base", async () => {
+    const uploaded = storeMocks.layout;
+    let baseDuringUpload: string | null = "unset";
+    apiMocks.saveLayoutToServer.mockImplementation(
+      async (
+        _layout?: unknown,
+        _images?: unknown,
+        _base?: unknown,
+        onCommitted?: (updatedAt: string) => void,
+      ) => {
+        storeMocks.layout = { name: "Other", metadata: { id: "uuid-2" } };
+        onCommitted?.("2026-06-14T10:00:00.000Z");
+        baseDuringUpload = getServerBaseUpdatedAt();
+        return { id: "uuid-1", updatedAt: "2026-06-14T10:00:00.000Z" };
+      },
+    );
+
+    await switchToServerMode();
+    storeMocks.layout = uploaded;
+
+    expect(baseDuringUpload).toBeNull();
+  });
+
   it("does not switch when the server is no longer reachable", async () => {
     apiMocks.checkApiHealth.mockResolvedValue(false);
     const result = await switchToServerMode();

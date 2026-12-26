@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   finalizeSuccessfulSave,
+  flushSessionSave,
   handlePersistenceError,
   handleSaveToServer,
   getConsecutiveSaveFailures,
@@ -22,6 +23,9 @@ import { getLayoutStore, resetLayoutStore } from "$lib/stores/layout.svelte";
 import { getToastStore, resetToastStore } from "$lib/stores/toast.svelte";
 import { getImageStore, resetImageStore } from "$lib/stores/images.svelte";
 import { setApiAvailable } from "$lib/storage/availability.svelte";
+import { render } from "@testing-library/svelte";
+import { tick } from "svelte";
+import TestPersistenceAutosave from "./helpers/TestPersistenceAutosave.svelte";
 import { createTestLayout } from "./factories";
 
 /**
@@ -358,6 +362,28 @@ describe("server-mode save stays dirty when an asset write fails (#1426)", () =>
 
     finalizeSuccessfulSave(true, SAVED_AT);
     expect(getServerSavedAt()).toBe(SAVED_AT);
+  });
+
+  // After a reload, a stored base that matches the server means "nothing to
+  // compare", so the next save would overwrite the server with no backup.
+  it("stores the working copy with the last completed save as its base", async () => {
+    const loadedAt = "2026-06-14T09:00:00.000Z";
+    vi.useFakeTimers();
+    try {
+      openLayoutWithImage();
+      setServerBaseUpdatedAt(loadedAt);
+      const view = render(TestPersistenceAutosave);
+      await tick();
+      stubFailingUpload(() => flushSessionSave());
+
+      expect(await handleSaveToServer()).toBe(false);
+
+      expect(getServerBaseUpdatedAt()).toBe(SAVED_AT);
+      expect(loadSessionWithTimestamp()?.serverUpdatedAt).toBe(loadedAt);
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // All tabs share one stored working copy. Until a save finishes, the copy in
