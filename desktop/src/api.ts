@@ -1,5 +1,12 @@
-import { mkdir, mkdtemp, readdir, rmdir } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  rmdir,
+  stat,
+} from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { createApp } from "../../api/src/app";
 import { desktopApiEnv } from "./api-env";
 
@@ -48,6 +55,21 @@ export async function prepareDataDir(
   }
 }
 
+/**
+ * The device that `dataDir` would be on if its drive were disconnected, or
+ * null if it is on the system drive.
+ */
+async function deviceBelow(dataDir: string): Promise<number | null> {
+  let dir = await realpath(dataDir);
+  const { dev } = await stat(dir);
+  while (dirname(dir) !== dir) {
+    dir = dirname(dir);
+    const below = (await stat(dir)).dev;
+    if (below !== dev) return below;
+  }
+  return null;
+}
+
 /** Start the Rackula API in this process, saving layouts to `dataDir`. */
 export async function createDesktopApi(
   dataDir: string,
@@ -57,6 +79,28 @@ export async function createDesktopApi(
   process.env.DATA_DIR = dataDir;
   const app = await createApp(desktopApiEnv(dataDir));
   const inFlight = new Set<Promise<Response>>();
+  let below = await deviceBelow(dataDir);
+
+  /**
+   * The filesystem driver creates a missing data folder. With the drive
+   * disconnected, that would save to the disk underneath and report success.
+   */
+  async function isDataDirConnected(): Promise<boolean> {
+    try {
+      return (await stat(process.env.DATA_DIR!)).dev !== below;
+    } catch {
+      return false;
+    }
+  }
+
+  async function handle(req: Request): Promise<Response> {
+    if (await isDataDirConnected()) return app.fetch(req);
+    // The web app then shows it is offline and keeps changes in its own copy.
+    return Response.json(
+      { error: "The data folder is not available" },
+      { status: 503 },
+    );
+  }
 
   const isIdle = () => inFlight.size === 0;
   // Loop because new requests can start while waiting.
@@ -68,7 +112,7 @@ export async function createDesktopApi(
     isIdle,
     waitUntilIdle,
     async fetch(req) {
-      const response = Promise.resolve(app.fetch(req));
+      const response = handle(req);
       inFlight.add(response);
       try {
         return await response;
@@ -78,12 +122,14 @@ export async function createDesktopApi(
     },
     async setDataDir(dir, options) {
       await prepareDataDir(dir, options);
+      const newBelow = await deviceBelow(dir);
       // The filesystem driver re-reads DATA_DIR on every call, so switching
       // mid-request could split one save across two folders. Check again after
       // waiting, so nothing can start between the check and the switch.
       while (!isIdle()) await waitUntilIdle();
       options?.beforeSwitch?.();
       process.env.DATA_DIR = dir;
+      below = newBelow;
     },
   };
 }

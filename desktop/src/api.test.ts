@@ -3,6 +3,7 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -195,6 +196,20 @@ describe("going back to the previous folder", () => {
     await expect(api.setDataDir(folderA, { readOnly: true })).rejects.toThrow(
       "Cannot find the data folder",
     );
+  });
+});
+
+describe("when the data folder disappears", () => {
+  it("refuses requests and does not recreate it, until it is back", async () => {
+    const api = await createDesktopApi(folderA);
+    const away = join(root, "away");
+    await rename(folderA, away);
+
+    expect((await api.fetch(putRequest(LAYOUT_ID))).status).toBe(503);
+    expect(await readdir(root)).not.toContain("a");
+
+    await rename(away, folderA);
+    expect((await api.fetch(putRequest(LAYOUT_ID))).ok).toBe(true);
   });
 });
 
