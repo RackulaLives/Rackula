@@ -1,0 +1,491 @@
+/**
+ * Interrupted-write tests: a process that dies part-way through a save must
+ * leave the previous copy intact and complete.
+ *
+ * The interruption is deterministic. A child process runs the save under a file
+ * size limit (`ulimit -f`) smaller than the new content, so the kernel cuts the
+ * write short part-way through, as a crash or a full disk would.
+ */
+import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  findFolderByUuid,
+  getLayout,
+  getPreCarrierBackup,
+  getSnapshot,
+  listLayouts,
+  listSnapshots,
+  saveLayout,
+  saveSnapshot,
+} from "./filesystem";
+import { getAsset, saveAsset } from "./assets";
+
+const UUID = "550e8400-e29b-41d4-a716-446655440000";
+const STALE_ECHO = "1999-01-01T00:00:00.000Z";
+/** Comfortably above the child's limit whether the shell counts 512B or 1KiB blocks. */
+const LARGE = 2 * 1024 * 1024;
+const LIMIT_BLOCKS = 256;
+const STORAGE_MODULE = join(import.meta.dir, "filesystem.ts");
+
+const originalDataDir = process.env.DATA_DIR;
+let testDir: string;
+
+beforeEach(async () => {
+  testDir = await mkdtemp(join(tmpdir(), "rackula-interrupted-"));
+  process.env.DATA_DIR = testDir;
+});
+
+afterEach(async () => {
+  if (originalDataDir === undefined) {
+    delete process.env.DATA_DIR;
+  } else {
+    process.env.DATA_DIR = originalDataDir;
+  }
+  await rm(testDir, { recursive: true, force: true });
+});
+
+function layoutYaml(name: string, fill: string, size = 16): string {
+  return `version: "1.0.0"\nname: ${name}\ndescription: ${fill.repeat(size)}\nracks: []\n`;
+}
+
+/**
+ * Run a storage call in a child process that cannot write a file past the size
+ * limit. Resolves true when the call completed, false when it was cut short.
+ */
+async function runInterrupted(call: string): Promise<boolean> {
+  const script = `
+    const storage = await import(${JSON.stringify(STORAGE_MODULE)});
+    const layoutYaml = ${layoutYaml.toString()};
+    await storage.${call};
+  `;
+  const child = Bun.spawn(
+    [
+      "sh",
+      "-c",
+      `ulimit -c 0; ulimit -f ${LIMIT_BLOCKS}; exec "$0" -e "$1"`,
+      process.execPath,
+      script,
+    ],
+    {
+      env: {
+        ...process.env,
+        DATA_DIR: testDir,
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+      },
+      stdout: "ignore",
+      stderr: "ignore",
+    },
+  );
+  return (await child.exited) === 0;
+}
+
+async function layoutFolder(): Promise<string> {
+  const folder = await findFolderByUuid(UUID);
+  if (!folder) throw new Error("layout folder missing");
+  return folder;
+}
+
+async function filesUnder(dir: string): Promise<string[]> {
+  return (await readdir(dir, { recursive: true })).sort();
+}
+
+describe.skipIf(process.platform === "win32")("interrupted save", () => {
+  it("completes a small save in the child (harness check)", async () => {
+    expect(
+      await runInterrupted(`saveLayout(layoutYaml("Lab", "n"), "${UUID}")`),
+    ).toBe(true);
+    expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "n"));
+  });
+
+  it("keeps the previous layout when an overwrite is cut short", async () => {
+    const original = layoutYaml("Lab", "o", LARGE);
+    await saveLayout(original, UUID);
+
+    expect(
+      await runInterrupted(
+        `saveLayout(layoutYaml("Lab", "n", ${LARGE}), "${UUID}")`,
+      ),
+    ).toBe(false);
+
+    const stored = await getLayout(UUID);
+    expect(stored?.content === original).toBe(true);
+  });
+
+  it("keeps the previous layout when a renaming save is cut short", async () => {
+    const original = layoutYaml("Old Name", "o", LARGE);
+    await saveLayout(original, UUID);
+
+    expect(
+      await runInterrupted(
+        `saveLayout(layoutYaml("New Name", "n", ${LARGE}), "${UUID}")`,
+      ),
+    ).toBe(false);
+    expect((await getLayout(UUID))?.content === original).toBe(true);
+
+    // The retry must replace the surviving copy, not sit beside it.
+    const retried = layoutYaml("New Name", "n");
+    await saveLayout(retried, UUID);
+    expect((await getLayout(UUID))?.content).toBe(retried);
+    const yamlFiles = (await readdir(await layoutFolder())).filter((f) =>
+      f.endsWith(".rackula.yaml"),
+    );
+    expect(yamlFiles).toEqual(["new-name.rackula.yaml"]);
+  });
+
+  it("keeps a legacy flat layout readable when its migration is cut short", async () => {
+    const original = layoutYaml("Legacy", "o");
+    await writeFile(join(testDir, "legacy.yaml"), original);
+
+    expect(
+      await runInterrupted(
+        `saveLayout(layoutYaml("Legacy", "n", ${LARGE}), "legacy")`,
+      ),
+    ).toBe(false);
+
+    const listed = await listLayouts();
+    expect(listed.map((l) => [l.id, l.valid])).toEqual([["legacy", true]]);
+    expect((await getLayout("legacy"))?.content).toBe(original);
+  });
+
+  it("retries the pre-carrier backup after it was cut short", async () => {
+    const original = layoutYaml("Lab", "o", LARGE);
+    await saveLayout(original, UUID);
+    const migratingSave = `saveLayout(layoutYaml("Lab", "n"), "${UUID}", undefined, { preCarrierMigration: true })`;
+
+    expect(await runInterrupted(migratingSave)).toBe(false);
+    expect(await getPreCarrierBackup(UUID)).toBeNull();
+
+    await saveLayout(layoutYaml("Lab", "n"), UUID, undefined, {
+      preCarrierMigration: true,
+    });
+    expect((await getPreCarrierBackup(UUID)) === original).toBe(true);
+  });
+
+  it("does not list a snapshot that was cut short", async () => {
+    await saveLayout(layoutYaml("Lab", "o", LARGE), UUID);
+
+    expect(
+      await runInterrupted(
+        `saveLayout(layoutYaml("Lab", "n"), "${UUID}", "${STALE_ECHO}")`,
+      ),
+    ).toBe(false);
+
+    expect(await listSnapshots(UUID)).toEqual([]);
+  });
+});
+
+describe("temp files left by a crash", () => {
+  const LEFTOVER = "lab.rackula.yaml.deadbeef.tmp";
+
+  it("are ignored by reads and removed by the next save", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const folder = await layoutFolder();
+    await writeFile(join(folder, LEFTOVER), "version: ");
+
+    expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "o"));
+    expect((await listLayouts()).map((l) => [l.id, l.valid])).toEqual([
+      [UUID, true],
+    ]);
+
+    await saveLayout(layoutYaml("Lab", "n"), UUID);
+    expect(await readdir(folder)).toEqual(["lab.rackula.yaml"]);
+  });
+
+  it("are removed when a legacy migration is retried", async () => {
+    await writeFile(join(testDir, "legacy.yaml"), layoutYaml("Lab", "o"));
+    const folder = join(testDir, `Lab-${UUID}`);
+    await mkdir(folder);
+    await writeFile(join(folder, LEFTOVER), "version: ");
+
+    await saveLayout(
+      `${layoutYaml("Lab", "n")}metadata:\n  id: ${UUID}\n  name: Lab\n  schema_version: "1.0"\n`,
+      "legacy",
+    );
+
+    expect(await readdir(folder)).toEqual(["lab.rackula.yaml"]);
+  });
+
+  it("are removed by the next image save for the same device", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const deviceDir = join(await layoutFolder(), "assets", "server");
+    await mkdir(deviceDir, { recursive: true });
+    await writeFile(join(deviceDir, "front.png.deadbeef.tmp"), "partial");
+
+    const png = Uint8Array.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3,
+    ]);
+    await saveAsset(UUID, "server", "front", png.buffer, "image/png");
+
+    expect(await readdir(deviceDir)).toEqual(["front.png"]);
+    const stored = await getAsset(UUID, "server", "front");
+    expect(stored && [...stored.data]).toEqual([...png]);
+  });
+});
+
+describe("snapshots folder", () => {
+  it("neither lists nor counts files that are not snapshots, and clears leftovers", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const first = await saveSnapshot(UUID, layoutYaml("Lab", "first"));
+    const dir = join(await layoutFolder(), "snapshots");
+    const leftover = join(dir, `${first!.filename}.deadbeef.tmp`);
+    await writeFile(leftover, "version: ");
+    for (let i = 0; i < 5; i += 1) {
+      await writeFile(join(dir, `._lab~20990101-00000${i}.yaml`), "sidecar");
+    }
+
+    const listed = await listSnapshots(UUID);
+    expect(listed?.map((s) => s.filename)).toEqual([first!.filename]);
+
+    await saveSnapshot(UUID, layoutYaml("Lab", "second"));
+    expect(await getSnapshot(UUID, first!.filename)).toBe(
+      layoutYaml("Lab", "first"),
+    );
+    expect(await readdir(dir)).not.toContain(`${first!.filename}.deadbeef.tmp`);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "keeps a snapshot inside its folder while writing it",
+    async () => {
+      await saveLayout(layoutYaml("Lab", "o"), UUID);
+      const folder = await layoutFolder();
+      await mkdir(join(folder, "snapshots"));
+      // A write anywhere else in the layout folder now fails.
+      await chmod(folder, 0o500);
+      try {
+        const saved = await saveSnapshot(UUID, layoutYaml("Lab", "s"));
+        expect(await getSnapshot(UUID, saved!.filename)).toBe(
+          layoutYaml("Lab", "s"),
+        );
+      } finally {
+        await chmod(folder, 0o700);
+      }
+    },
+  );
+});
+
+describe.skipIf(process.platform === "win32")("directory flush", () => {
+  /** Run `fn`, calling `onSync` with the inode of every directory flushed. */
+  async function withDirectorySync(
+    onSync: (inode: number) => void,
+    fn: () => Promise<void>,
+  ): Promise<void> {
+    const probe = await open(testDir, "r");
+    const proto = Object.getPrototypeOf(probe) as typeof probe;
+    await probe.close();
+    const realSync = proto.sync;
+    const spy = spyOn(proto, "sync").mockImplementation(async function (
+      this: typeof probe,
+    ) {
+      const stats = await this.stat();
+      if (stats.isDirectory()) onSync(stats.ino);
+      return realSync.call(this);
+    });
+    try {
+      await fn();
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  function failWith(code: string): () => void {
+    return () => {
+      throw Object.assign(new Error(code), { code });
+    };
+  }
+
+  it("does not overwrite the layout when its snapshot cannot be flushed", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+
+    for (const code of ["EIO", "EACCES", "EPERM"]) {
+      await withDirectorySync(failWith(code), async () => {
+        await expect(
+          saveLayout(layoutYaml("Lab", "n"), UUID, STALE_ECHO),
+        ).rejects.toThrow(code);
+      });
+      expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "o"));
+    }
+  });
+
+  it("still saves where directories cannot be flushed", async () => {
+    await withDirectorySync(failWith("EINVAL"), async () => {
+      await saveLayout(layoutYaml("Lab", "n"), UUID);
+    });
+
+    expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "n"));
+  });
+
+  it("flushes the data folder when a layout folder is created or renamed", async () => {
+    const dataDir = (await stat(testDir)).ino;
+    for (const name of ["Lab", "New Lab"]) {
+      const flushed = new Set<number>();
+      await withDirectorySync(
+        (inode) => flushed.add(inode),
+        async () => {
+          await saveLayout(layoutYaml(name, "o"), UUID);
+        },
+      );
+      expect(flushed.has(dataDir)).toBe(true);
+    }
+  });
+});
+
+describe("other files beside the layout", () => {
+  // Which file a directory listing returns first varies by filesystem, so each
+  // case runs over several names to cover both orders.
+  const NAMES = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
+  it("ignores the ._ sidecars macOS writes on exFAT and network drives", async () => {
+    for (const [i, name] of NAMES.entries()) {
+      const uuid = UUID.slice(0, -1) + i;
+      await saveLayout(layoutYaml(name, "o"), uuid);
+      const folder = await findFolderByUuid(uuid);
+      const sidecar = join(folder!, `._${name}.rackula.yaml`);
+      await writeFile(sidecar, "\0sidecar");
+
+      expect((await getLayout(uuid))?.content).toBe(layoutYaml(name, "o"));
+      await saveLayout(layoutYaml(name, "n"), uuid);
+      expect((await getLayout(uuid))?.content).toBe(layoutYaml(name, "n"));
+      expect(await readFile(sidecar, "utf-8")).toBe("\0sidecar");
+    }
+  });
+
+  it("leaves a hand-made copy alone when the name is unchanged", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const folder = await layoutFolder();
+    for (const name of NAMES) {
+      await writeFile(join(folder, `${name}.rackula.yaml`), name);
+    }
+
+    await saveLayout(layoutYaml("Lab", "n"), UUID);
+
+    for (const name of NAMES) {
+      expect(
+        await readFile(join(folder, `${name}.rackula.yaml`), "utf-8"),
+      ).toBe(name);
+    }
+  });
+});
+
+describe("concurrent access", () => {
+  it("never exposes a partial layout to a reader during overwrites", async () => {
+    const a = layoutYaml("Lab", "a", LARGE);
+    const b = layoutYaml("Lab", "b", LARGE);
+    await saveLayout(a, UUID);
+    const path = join(await layoutFolder(), "lab.rackula.yaml");
+
+    let saving = true;
+    const saves = (async () => {
+      for (let i = 0; i < 10; i += 1) {
+        await saveLayout(i % 2 === 0 ? b : a, UUID);
+      }
+    })().finally(() => {
+      saving = false;
+    });
+
+    let partialReads = 0;
+    while (saving) {
+      const content = await readFile(path, "utf-8");
+      if (content !== a && content !== b) partialReads += 1;
+    }
+    await saves;
+
+    expect(partialReads).toBe(0);
+  });
+
+  it("keeps every snapshot uploaded in the same second", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const uploads = ["a", "b", "c", "d"].map((f) => layoutYaml("Lab", f));
+
+    const saved = await Promise.all(
+      uploads.map((content) => saveSnapshot(UUID, content)),
+    );
+
+    const contents = await Promise.all(
+      saved.map((s) => getSnapshot(UUID, s?.filename ?? "")),
+    );
+    expect(contents).toEqual(uploads);
+    expect(
+      (await filesUnder(await layoutFolder())).filter((f) =>
+        f.endsWith(".tmp"),
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("file mode", () => {
+  it("keeps the mode of the file it replaces", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const path = join(await layoutFolder(), "lab.rackula.yaml");
+    await chmod(path, 0o660);
+
+    await saveLayout(layoutYaml("Lab", "n"), UUID);
+
+    expect((await stat(path)).mode & 0o777).toBe(0o660);
+  });
+
+  it("still saves when the filesystem refuses chmod", async () => {
+    // Mounts with a fixed owner (CIFS, exFAT, NTFS with uid=) report new files
+    // as owned by someone else, so chmod fails with EPERM.
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const path = join(await layoutFolder(), "lab.rackula.yaml");
+    await chmod(path, 0o666);
+
+    const probe = await open(path, "r");
+    const refusedChmod = spyOn(
+      Object.getPrototypeOf(probe) as typeof probe,
+      "chmod",
+    ).mockRejectedValue(
+      Object.assign(new Error("operation not permitted"), { code: "EPERM" }),
+    );
+    await probe.close();
+    // This umask strips bits from 0666, so the save has to try chmod.
+    const previousUmask = process.umask(0o022);
+    try {
+      await saveLayout(layoutYaml("Lab", "n"), UUID);
+      expect(refusedChmod).toHaveBeenCalled();
+    } finally {
+      process.umask(previousUmask);
+      refusedChmod.mockRestore();
+    }
+
+    expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "n"));
+  });
+
+  it("never exposes a private layout through its temp file", async () => {
+    await saveLayout(layoutYaml("Lab", "o", LARGE), UUID);
+    const folder = await layoutFolder();
+    await chmod(join(folder, "lab.rackula.yaml"), 0o600);
+
+    let saving = true;
+    const saves = (async () => {
+      for (let i = 0; i < 10; i += 1) {
+        await saveLayout(layoutYaml("Lab", "n", LARGE), UUID);
+      }
+    })().finally(() => {
+      saving = false;
+    });
+
+    const exposed = new Set<string>();
+    while (saving) {
+      for (const name of await readdir(folder)) {
+        const stats = await stat(join(folder, name)).catch(() => null);
+        if (stats && (stats.mode & 0o077) !== 0) exposed.add(name);
+      }
+    }
+    await saves;
+
+    expect([...exposed]).toEqual([]);
+  });
+});
