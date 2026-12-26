@@ -249,7 +249,7 @@ Each step is its own PR and leaves main releasable, since every push to main dep
    - Restoring a snapshot backs up the current version, by sending a base that cannot match.
    - The client adopts the saved version as its base even when an image upload then fails. Today each retry looks like a conflict and can use up a snapshot.
    - The bundled nginx allows 5MB images, and adds the write token to snapshot uploads.
-2. Server storage. The new routes, save checks, locking, cleanup and `imageRefs`, on both drivers. Nothing uses them yet, and the version guard has no effect until a layout is converted.
+2. Server storage. The new routes, save checks and `imageRefs` on both drivers, and locking and cleanup on the filesystem. Nothing uses them yet, and the version guard has no effect until a layout is converted.
 3. App. References, saving, retrying, working copy, import, snapshot restore, export and the mismatch messages. The old image write routes return 410 for converted layouts.
 4. Remove the old writes. The old image write routes return 410 for every layout, and the client code for them is deleted.
 
@@ -303,6 +303,6 @@ Upgrade corpus: a converted layout and an unconverted server layout. The corpus 
 
 - Names of driver methods, store fields and modules.
 - Exact wording of messages, following the project's writing style.
-- Where the unused-image record is stored, and whether R2 snapshots cache their fingerprints in object metadata to save reads.
+- Where the unused-image record is stored.
 - Whether image uploads run in parallel, and how many at once.
 - How Git storage (PR #3710, open) treats images. It must write embedded images or none, never fingerprints, because a fingerprint means nothing outside the server that holds the image.
