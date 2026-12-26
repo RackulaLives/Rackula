@@ -43,14 +43,14 @@ export interface StorageDriver {
   getSnapshot(uuid: string, filename: string): Promise<string | null>;
   /**
    * Persist a losing local copy as a snapshot, or null if the layout is
-   * missing. With `once`, a kept snapshot with the same content becomes the
-   * newest and is returned as `existing`, instead of storing a second copy.
+   * missing. With `once`, it replaces a kept snapshot with the same content,
+   * so repeating an upload never pushes out an older one.
    */
   saveSnapshot(
     uuid: string,
     yamlContent: string,
     options?: { once?: boolean },
-  ): Promise<{ filename: string; existing?: boolean } | null>;
+  ): Promise<{ filename: string } | null>;
   /** Read the durable pre-carrier-migration backup, or null if absent. */
   getPreCarrierBackup(uuid: string): Promise<string | null>;
 

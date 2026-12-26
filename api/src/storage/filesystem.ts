@@ -11,7 +11,6 @@ import {
   open,
   rm,
   rename,
-  utimes,
 } from "node:fs/promises";
 import { join } from "node:path";
 import * as yaml from "js-yaml";
@@ -356,39 +355,16 @@ export async function getPreCarrierBackup(
 }
 
 /**
- * Reuse the kept snapshot with exactly this content, or return null. It becomes
- * the newest and the rest are pruned, so it lasts as long as a new one would:
- * the client discards its own copy once the upload is confirmed.
- */
-async function reuseSnapshot(
-  uuid: string,
-  folder: string,
-  yamlContent: string,
-): Promise<string | null> {
-  const kept = (await listSnapshots(uuid)) ?? [];
-  for (const { filename } of kept) {
-    if ((await getSnapshot(uuid, filename)) !== yamlContent) continue;
-    const snapshotsDir = join(folder, SNAPSHOTS_DIR);
-    const newest = Math.max(...kept.map((s) => Date.parse(s.timestamp)));
-    const now = new Date(Math.max(Date.now(), newest + 1));
-    await utimes(join(snapshotsDir, filename), now, now);
-    await pruneSnapshots(snapshotsDir);
-    return filename;
-  }
-  return null;
-}
-
-/**
  * Store an uploaded losing copy as a snapshot for a layout
  * Returns null when the layout does not exist. With `once`, a kept snapshot
- * with the same content is returned instead. The layout lock makes that hold
- * for uploads that overlap.
+ * with the same content is replaced, so repeating an upload does not push out
+ * an older one. The layout lock makes that hold for uploads that overlap.
  */
 export async function saveSnapshot(
   uuid: string,
   yamlContent: string,
   options?: { once?: boolean },
-): Promise<{ filename: string; existing?: boolean } | null> {
+): Promise<{ filename: string } | null> {
   return await withLayoutLock(uuid.toLowerCase(), async () => {
     const folder = await findFolderByUuid(uuid);
     if (!folder) {
@@ -396,8 +372,11 @@ export async function saveSnapshot(
     }
 
     if (options?.once) {
-      const existing = await reuseSnapshot(uuid, folder, yamlContent);
-      if (existing) return { filename: existing, existing: true };
+      for (const { filename } of (await listSnapshots(uuid)) ?? []) {
+        if ((await getSnapshot(uuid, filename)) === yamlContent) {
+          await rm(join(folder, SNAPSHOTS_DIR, filename), { force: true });
+        }
+      }
     }
 
     const filename = await writeSnapshot(folder, yamlContent);

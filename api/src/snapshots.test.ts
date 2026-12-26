@@ -585,74 +585,67 @@ describe("PUT /layouts/:uuid/snapshots", () => {
     expect(await snapshotFilesOnDisk(TEST_UUID)).toEqual([filename]);
   });
 
-  // A connection can drop after the server stored the copy. The repeat must not
-  // store it again, or it pushes an older snapshot out of the five kept.
-  it("keeps one snapshot when the same upload is repeated", async () => {
+  // A connection can drop after the server stored the copy, and the app or the
+  // browser may send it again.
+  async function keptContents(app: App): Promise<string[]> {
+    const names = await snapshotFilesOnDisk(TEST_UUID);
+    return Promise.all(
+      names.map(async (name) =>
+        (
+          await app.request(
+            `/layouts/${TEST_UUID}/snapshots/${encodeURIComponent(name)}`,
+          )
+        ).text(),
+      ),
+    );
+  }
+  const copy = (marker: string) => createLayoutYaml("My Layout", marker);
+
+  it("does not push out an older snapshot when an upload is repeated", async () => {
     const app = await createApp(buildEnv());
-    await putLayout(app, TEST_UUID, createLayoutYaml("My Layout", "v1"));
-    const copy = createLayoutYaml("My Layout", "losing-local-copy");
+    await putLayout(app, TEST_UUID, copy("v1"));
+    for (const n of [0, 1, 2, 3, 4]) {
+      await postSnapshot(app, TEST_UUID, copy(`copy-${n}`), {}, "PUT");
+    }
 
-    const first = await postSnapshot(app, TEST_UUID, copy, {}, "PUT");
-    const other = createLayoutYaml("My Layout", "another-copy");
-    await postSnapshot(app, TEST_UUID, other, {}, "PUT");
-    const before = await snapshotFilesOnDisk(TEST_UUID);
+    const repeat = await postSnapshot(
+      app,
+      TEST_UUID,
+      copy("copy-4"),
+      {},
+      "PUT",
+    );
 
-    const repeat = await postSnapshot(app, TEST_UUID, copy, {}, "PUT");
-
-    expect(repeat.status).toBe(200);
-    expect((await repeat.json()).filename).toBe((await first.json()).filename);
-    expect((await snapshotFilesOnDisk(TEST_UUID)).sort()).toEqual(
-      before.sort(),
+    expect(repeat.status).toBe(201);
+    expect((await keptContents(app)).sort()).toEqual(
+      [0, 1, 2, 3, 4].map((n) => copy(`copy-${n}`)),
     );
   });
 
-  // The app discards its local copy once the upload is confirmed, so a reused
-  // snapshot must last as long as a new one would.
-  it("makes a repeated upload the newest snapshot and keeps to the limit", async () => {
+  // The app discards its local copy once the upload is confirmed.
+  it("keeps a repeated upload as long as a new one", async () => {
     const app = await createApp(buildEnv());
-    await putLayout(app, TEST_UUID, createLayoutYaml("My Layout", "v1"));
-    const upload = (marker: string) =>
-      postSnapshot(
-        app,
-        TEST_UUID,
-        createLayoutYaml("My Layout", marker),
-        {},
-        "PUT",
-      );
-    const { filename } = await (await upload("copy-0")).json();
-    for (const n of [1, 2, 3, 4]) await upload(`copy-${n}`);
-    // An earlier prune that failed can leave more than the limit behind.
-    const folder = (await readdir(testDir)).find((f) => f.endsWith(TEST_UUID));
-    await writeFile(
-      join(testDir, folder!, "snapshots", "my-layout~20200101-000000.yaml"),
-      createLayoutYaml("My Layout", "left-behind"),
-    );
+    await putLayout(app, TEST_UUID, copy("v1"));
+    for (const n of [0, 1, 2, 3, 4]) {
+      await postSnapshot(app, TEST_UUID, copy(`copy-${n}`), {}, "PUT");
+    }
 
-    expect((await upload("copy-0")).status).toBe(200);
+    await postSnapshot(app, TEST_UUID, copy("copy-0"), {}, "PUT");
+    await postSnapshot(app, TEST_UUID, copy("copy-5"), {}, "PUT");
 
-    const kept = await snapshotFilesOnDisk(TEST_UUID);
-    expect(kept.length).toBeLessThanOrEqual(5);
-    expect(kept).toContain(filename);
-    await upload("copy-5");
-    expect(await snapshotFilesOnDisk(TEST_UUID)).toContain(filename);
+    expect(await keptContents(app)).toContain(copy("copy-0"));
   });
 
   it("keeps one snapshot when the same upload arrives twice at once", async () => {
     const app = await createApp(buildEnv());
-    await putLayout(app, TEST_UUID, createLayoutYaml("My Layout", "v1"));
-    const copy = createLayoutYaml("My Layout", "losing-local-copy");
+    await putLayout(app, TEST_UUID, copy("v1"));
 
-    const responses = await Promise.all([
-      postSnapshot(app, TEST_UUID, copy, {}, "PUT"),
-      postSnapshot(app, TEST_UUID, copy, {}, "PUT"),
+    await Promise.all([
+      postSnapshot(app, TEST_UUID, copy("losing"), {}, "PUT"),
+      postSnapshot(app, TEST_UUID, copy("losing"), {}, "PUT"),
     ]);
 
-    expect(responses.map((r) => r.status).sort()).toEqual([200, 201]);
-    const names = await Promise.all(
-      responses.map(async (r) => (await r.json()).filename),
-    );
-    expect(await snapshotFilesOnDisk(TEST_UUID)).toEqual([names[0]]);
-    expect(names[1]).toBe(names[0]);
+    expect(await keptContents(app)).toEqual([copy("losing")]);
   });
 
   it("returns 404 for a layout that does not exist", async () => {

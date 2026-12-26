@@ -77,23 +77,22 @@ describe("R2 driver specifics", () => {
     }
   });
 
-  it("returns the kept snapshot when an upload is repeated with once", async () => {
+  it("replaces the kept copy when an upload is repeated with once", async () => {
     const driver = createR2Driver(bucket);
     await driver.saveLayout(layoutYaml("Repeat"), ID);
-    const copy = layoutYaml("losing-copy");
-
-    const first = await driver.saveSnapshot(ID, copy, { once: true });
-    await driver.saveSnapshot(ID, layoutYaml("another-copy"), { once: true });
-    const repeat = await driver.saveSnapshot(ID, copy, { once: true });
-
-    expect(repeat).toEqual({ filename: first?.filename, existing: true });
-    // It counts as new again, so the next uploads push out others first.
-    for (let i = 0; i < 4; i += 1) {
-      await driver.saveSnapshot(ID, layoutYaml(`later-${i}`), { once: true });
+    const copies = [0, 1, 2, 3, 4].map((n) => layoutYaml(`copy-${n}`));
+    for (const copy of copies) {
+      await driver.saveSnapshot(ID, copy, { once: true });
     }
-    const kept = (await driver.listSnapshots(ID)) ?? [];
-    expect(kept.length).toBe(5);
-    expect(kept.map((s) => s.filename)).toContain(first?.filename);
+
+    await driver.saveSnapshot(ID, copies[4]!, { once: true });
+
+    const kept = await Promise.all(
+      ((await driver.listSnapshots(ID)) ?? []).map((snapshot) =>
+        driver.getSnapshot(ID, snapshot.filename),
+      ),
+    );
+    expect(kept.sort()).toEqual(copies);
   });
 
   it("counts layouts via prefix listing", async () => {

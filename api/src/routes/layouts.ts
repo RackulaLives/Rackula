@@ -335,8 +335,8 @@ layouts.on(["PUT", "POST"], "/:uuid/snapshots", async (c) => {
       return c.json({ error: parseResult.error }, parseResult.status);
     }
 
-    // Repeating a PUT must change nothing, so a copy that is already kept is not
-    // stored again: that would push an older snapshot out.
+    // Repeating a PUT must not push an older snapshot out, so a kept copy with
+    // the same content is replaced instead of joined by a second one.
     const result = await c
       .get("storage")
       .saveSnapshot(uuidResult.data, yamlContent, {
@@ -346,12 +346,6 @@ layouts.on(["PUT", "POST"], "/:uuid/snapshots", async (c) => {
       return c.json({ error: "Layout not found" }, 404);
     }
 
-    if (result.existing) {
-      return c.json(
-        { filename: result.filename, message: "Snapshot already saved" },
-        200,
-      );
-    }
     return c.json(
       { filename: result.filename, message: "Snapshot saved" },
       201,
