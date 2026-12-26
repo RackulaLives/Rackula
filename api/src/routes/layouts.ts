@@ -8,7 +8,8 @@
  * DELETE /layouts/:uuid           - Delete layout
  * GET    /layouts/:uuid/snapshots           - List pre-overwrite snapshots
  * GET    /layouts/:uuid/snapshots/:filename - Get a snapshot's YAML content
- * POST   /layouts/:uuid/snapshots           - Upload a losing local copy as a snapshot
+ * PUT    /layouts/:uuid/snapshots           - Upload a losing local copy as a snapshot
+ * POST   /layouts/:uuid/snapshots           - Same, for older clients
  * GET    /layouts/:uuid/pre-carrier-backup  - Get the durable pre-carrier-migration backup
  *
  * When accessed through nginx proxy (recommended), the same routes are
@@ -306,8 +307,10 @@ layouts.get("/:uuid/snapshots/:filename", async (c) => {
   }
 });
 
-// Upload a losing local copy as a snapshot
-layouts.post("/:uuid/snapshots", async (c) => {
+// Upload a losing local copy as a snapshot. The web client uses PUT because
+// nginx adds the write token only to PUT and DELETE (#3765); POST stays for
+// older clients.
+layouts.on(["PUT", "POST"], "/:uuid/snapshots", async (c) => {
   const uuid = c.req.param("uuid");
 
   const uuidResult = UuidSchema.safeParse(uuid);

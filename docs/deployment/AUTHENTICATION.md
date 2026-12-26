@@ -652,7 +652,7 @@ Upstream auth failures are logged with the `rackula_auth_upstream_failure` log f
 
 ### Write-Token Separation
 
-Nginx conditionally injects an `Authorization: Bearer` header for write operations (PUT/DELETE) when `API_WRITE_TOKEN` is configured. Read-only requests (GET, POST) pass through the original `Authorization` header unchanged. This separates read and write access at the proxy layer, providing an additional authorization boundary beyond session cookies.
+Nginx conditionally injects an `Authorization: Bearer` header for write operations (PUT/DELETE) when `API_WRITE_TOKEN` is configured. Other requests (GET, POST) pass through the original `Authorization` header unchanged. POST is excluded because the API skips its cross-site check for requests that carry the token, and another site can send a POST without a preflight. The app sends every storage write as PUT or DELETE. This separates read and write access at the proxy layer, providing an additional authorization boundary beyond session cookies.
 
 ### Security Headers
 

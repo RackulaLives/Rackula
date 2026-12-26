@@ -82,9 +82,10 @@ async function postSnapshot(
   uuid: string,
   body: string,
   headers: Record<string, string> = {},
+  method: "POST" | "PUT" = "POST",
 ): Promise<Response> {
   return app.request(`/layouts/${uuid}/snapshots`, {
-    method: "POST",
+    method,
     headers: { "Content-Type": "text/yaml", ...headers },
     body,
   });
@@ -561,6 +562,46 @@ describe("POST /layouts/:uuid/snapshots YAML alias-expansion DoS guard (#2944)",
 
     // The alias-bomb body must not have been written to disk as a snapshot.
     expect(await snapshotFilesOnDisk(TEST_UUID)).toEqual([]);
+  });
+});
+
+// The web client uploads with PUT: nginx adds the write token to PUT but not to
+// POST, so a POST through the proxy is refused when a token is set (#3765).
+describe("PUT /layouts/:uuid/snapshots", () => {
+  it("stores an uploaded losing copy as a snapshot", async () => {
+    const app = await createApp(buildEnv());
+    await putLayout(app, TEST_UUID, createLayoutYaml("My Layout", "v1"));
+
+    const response = await postSnapshot(
+      app,
+      TEST_UUID,
+      createLayoutYaml("My Layout", "losing-local-copy"),
+      {},
+      "PUT",
+    );
+
+    expect(response.status).toBe(201);
+    const { filename } = await response.json();
+    expect(await snapshotFilesOnDisk(TEST_UUID)).toEqual([filename]);
+  });
+
+  it("refuses an upload with a missing or wrong write token", async () => {
+    const app = await createApp(
+      buildEnv({ RACKULA_API_WRITE_TOKEN: TEST_TOKEN }),
+    );
+    const body = createLayoutYaml("My Layout", "v1");
+
+    const missing = await postSnapshot(app, TEST_UUID, body, {}, "PUT");
+    expect(missing.status).toBe(401);
+
+    const wrong = await postSnapshot(
+      app,
+      TEST_UUID,
+      body,
+      { Authorization: "Bearer wrong-token" },
+      "PUT",
+    );
+    expect(wrong.status).toBe(403);
   });
 });
 

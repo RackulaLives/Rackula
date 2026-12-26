@@ -11,6 +11,8 @@
 # - Otherwise preserve any incoming Authorization header.
 # This avoids per-request `if` usage and limits token injection to write methods.
 # Note: Authorization headers are not logged by default nginx access log formats.
+# POST is left out on purpose: the API skips its cross-site check for requests
+# that carry the token, and another site can send a POST without a preflight.
 map $request_method $rackula_is_write_method {
     default 0;
     PUT 1;
