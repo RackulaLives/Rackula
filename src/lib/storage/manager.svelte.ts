@@ -14,6 +14,7 @@ import {
 } from "./api";
 import { saveSession, clearSession } from "./working-copy";
 import {
+  advanceServerBase,
   getServerBaseGeneration,
   getServerBaseUpdatedAt,
   setServerBaseUpdatedAt,
@@ -210,17 +211,10 @@ export interface CompletedSaveContext {
   abandonGeneration?: number;
   /**
    * {@link getServerBaseGeneration} when this save started. If the base has
-   * been cleared since, this save must not set it. Omitted counts as current.
+   * been set or cleared since, this save must not move it. Omitted counts as
+   * current.
    */
   baseGeneration?: number;
-}
-
-/** True when the server base was cleared after this save started. */
-function wasBaseCleared(completed: CompletedSaveContext | null): boolean {
-  return (
-    completed?.baseGeneration !== undefined &&
-    completed.baseGeneration !== getServerBaseGeneration()
-  );
 }
 
 /**
@@ -341,8 +335,8 @@ export function finalizeSuccessfulSave(
     layoutStore.markClean();
     cancelSessionSave();
   }
-  if (newUpdatedAt && !wasBaseCleared(completed)) {
-    advanceServerBase(newUpdatedAt);
+  if (newUpdatedAt) {
+    advanceServerBase(newUpdatedAt, completed?.baseGeneration);
   }
   if (clearDirtyState || newUpdatedAt) {
     saveSession(
@@ -354,16 +348,6 @@ export function finalizeSuccessfulSave(
       getServerBaseUpdatedAt(),
     );
   }
-}
-
-/**
- * Take a copy this tab just stored as the server base. Never moves the base
- * backwards: saves can overlap, and an older one may settle last.
- */
-function advanceServerBase(updatedAt: string): void {
-  const current = getServerBaseUpdatedAt();
-  if (current !== null && Date.parse(current) > Date.parse(updatedAt)) return;
-  setServerBaseUpdatedAt(updatedAt);
 }
 
 /**
@@ -381,10 +365,9 @@ function adoptCommittedBase(
   completed: CompletedSaveContext,
 ): void {
   if (completed.abandonGeneration !== _abandonGeneration) return;
-  if (wasBaseCleared(completed)) return;
   const openLayoutId = getLayoutStore().layout.metadata?.id;
   if (completed.layout.metadata?.id !== openLayoutId) return;
-  advanceServerBase(updatedAt);
+  advanceServerBase(updatedAt, completed.baseGeneration);
 }
 
 function handleSaveFailure(

@@ -7,6 +7,8 @@ import {
   resetPersistenceManager,
 } from "$lib/storage/manager.svelte";
 import { PersistenceError } from "$lib/storage/api";
+import { loadFromApi } from "$lib/storage/load-pipeline";
+import { serializeLayoutToYaml } from "$lib/utils/yaml";
 import {
   getServerBaseUpdatedAt,
   setServerBaseUpdatedAt,
@@ -407,6 +409,38 @@ describe("server-mode save stays dirty when an asset write fails (#1426)", () =>
     finalizeSuccessfulSave(false, "2026-06-14T11:00:00.000Z");
 
     expect(getServerBaseUpdatedAt()).toBe("2026-06-14T12:00:00.000Z");
+  });
+
+  it("keeps the reopened copy's base when an earlier save is stored after it", async () => {
+    const reopenedAt = "2026-06-14T09:00:00.000Z";
+    openLayoutWithImage();
+    const storedYaml = await serializeLayoutToYaml(getLayoutStore().layout);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const isAsset = url.toString().includes("/assets/");
+        if ((init?.method ?? "GET") === "GET") {
+          return isAsset
+            ? new Response(JSON.stringify({ assets: [] }), { status: 200 })
+            : new Response(storedYaml, {
+                status: 200,
+                headers: { "X-Rackula-Updated-At": reopenedAt },
+              });
+        }
+        if (isAsset) return new Response("{}", { status: 500 });
+        // The user reopens the layout while this save is on its way.
+        expect(await loadFromApi(UUID)).toBe(true);
+        return new Response(JSON.stringify({ id: UUID, updatedAt: SAVED_AT }), {
+          status: 200,
+        });
+      }),
+    );
+
+    expect(await handleSaveToServer()).toBe(false);
+
+    // The open copy is not based on what the save stored, so the next save
+    // must look like a conflict and make the server back that version up.
+    expect(getServerBaseUpdatedAt()).toBe(reopenedAt);
   });
 
   it("does not restore a base that was cleared before the upload failed", async () => {
