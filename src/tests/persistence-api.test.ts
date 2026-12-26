@@ -159,7 +159,9 @@ describe("saveLayoutToServer", () => {
     );
   });
 
-  it("omits X-Rackula-Updated-At when no base updatedAt is known", async () => {
+  // A missing header means an older client to the server, which then overwrites
+  // its copy without a snapshot (#3765).
+  it("sends 'none' as the base when no updatedAt is known", async () => {
     stubBrowserGlobals();
     const layout = {
       name: "L",
@@ -181,7 +183,7 @@ describe("saveLayoutToServer", () => {
     await saveLayoutToServer(layout as never, new Map(), null);
 
     const headers = new Headers(fetchMock.mock.calls[0][1].headers);
-    expect(headers.has("X-Rackula-Updated-At")).toBe(false);
+    expect(headers.get("X-Rackula-Updated-At")).toBe("none");
   });
 
   it("rejects a save response missing updatedAt", async () => {

@@ -534,11 +534,11 @@ function diskDeviceIdFor(
  * faces/devices and crash-leaked orphans), unless the layout still references
  * them: the in-memory image set can lag the layout (a face whose eager fetch
  * failed, or a working copy restored without images), and deleting a
- * referenced face would destroy the only copy (#3404). A face that is both
- * replaced and at the quota limit is deleted before its replacement is PUT,
- * because the quota check counts before the write (non-atomic), so a
- * DELETE-then-PUT lets an at-limit layout still replace a face without
- * tripping the 507.
+ * referenced face would destroy the only copy (#3404). A desired face is PUT
+ * over its stored copy, never deleted first: a failed upload after a DELETE
+ * would lose the only copy (#3765). The server allows a replacement at the
+ * asset limit. Orphans are deleted before the uploads so an at-limit layout can
+ * swap one face for another.
  */
 async function reconcileServerAssets(
   layoutId: string,
@@ -548,10 +548,7 @@ async function reconcileServerAssets(
   // Desired on-disk identity per face: `${deviceId}/${face}`.
   const desired = new Set(diskFaces.map((f) => `${f.deviceId}/${f.face}`));
 
-  // On-disk faces not in the desired set are orphans to delete. A desired face
-  // is deleted first too (DELETE-then-PUT) to dodge the non-atomic 507 on an
-  // at-limit replace; deleteAsset treats a 404 as a no-op so a first write is
-  // unaffected.
+  // On-disk faces not in the desired set are orphans to delete.
   const onDisk = await listAssets(layoutId);
   for (const entry of onDisk) {
     const key = `${entry.deviceSlug}/${entry.face}`;
@@ -560,7 +557,6 @@ async function reconcileServerAssets(
     }
   }
   for (const f of diskFaces) {
-    await deleteAsset(layoutId, f.deviceId, f.face);
     await putAsset(layoutId, f.deviceId, f.face, f.blob, f.contentType);
   }
 }
@@ -569,12 +565,15 @@ async function reconcileServerAssets(
  * Save a layout (create or update)
  * Uses the UUID from layout metadata for routing
  * @param layout - The layout to save (must have metadata.id for existing layouts)
+ * @param onCommitted - Called with the stored copy's updatedAt once the layout
+ *   itself is saved, before any image is written. An image can still fail after.
  * @returns The saved layout UUID
  */
 export async function saveLayoutToServer(
   layout: Layout,
   userImages: ImageStoreMap,
   lastKnownUpdatedAt: string | null = null,
+  onCommitted?: (updatedAt: string) => void,
 ): Promise<SaveLayoutResult> {
   log("saveLayoutToServer: name=%s", layout.name);
 
@@ -656,10 +655,13 @@ export async function saveLayoutToServer(
   const url = `${API_BASE_URL}/layouts/${encodeURIComponent(uuid)}`;
   log("saveLayoutToServer: PUT %s", url);
 
-  const headers: Record<string, string> = { "Content-Type": "text/yaml" };
-  if (lastKnownUpdatedAt) {
-    headers["X-Rackula-Updated-At"] = lastKnownUpdatedAt;
-  }
+  // "none" matches no stored copy, so the server snapshots whatever it holds
+  // before overwriting it. Leaving the header out marks an older client, which
+  // the server overwrites for without a snapshot (#3765).
+  const headers: Record<string, string> = {
+    "Content-Type": "text/yaml",
+    "X-Rackula-Updated-At": lastKnownUpdatedAt ?? "none",
+  };
   // Signal the one-time carrier-first migration to the server so it durably
   // backs up the prior YAML before this overwrite (#2517). Peek here, but only
   // clear the mark after a successful save: if this request fails, the retry
@@ -695,6 +697,24 @@ export async function saveLayoutToServer(
     clearPreCarrierMigrationPending(uuid);
   }
 
+  // Read the response before the images: the request's timeout also covers its
+  // body, so reading it after a slow upload would fail a save that worked. The
+  // caller takes the stored copy as its base now, whatever happens to the
+  // images, so an overlapping save or a retry is not mistaken for a conflict
+  // (#3765).
+  let saved: SaveLayoutResult | null = null;
+  try {
+    saved = SaveLayoutResponseSchema.parse(await response.json());
+    log(
+      "saveLayoutToServer: saved uuid=%s updatedAt=%s",
+      saved.id,
+      saved.updatedAt,
+    );
+  } catch (error) {
+    log("saveLayoutToServer: invalid save response %O", error);
+  }
+  if (saved) onCommitted?.(saved.updatedAt);
+
   // Reconcile assets to disk AFTER the YAML PUT (which created the layout
   // folder the asset writes need). This runs before the function returns its
   // success, so any failed PUT/DELETE throws and the caller never reaches a
@@ -703,15 +723,8 @@ export async function saveLayoutToServer(
     await reconcileServerAssets(uuid, diskFaces, referencedDiskFaces(layout));
   }
 
-  try {
-    const raw: unknown = await response.json();
-    const { id, updatedAt } = SaveLayoutResponseSchema.parse(raw);
-    log("saveLayoutToServer: saved uuid=%s updatedAt=%s", id, updatedAt);
-    return { id, updatedAt };
-  } catch (error) {
-    log("saveLayoutToServer: invalid save response %O", error);
-    throw new PersistenceError("Invalid response from API server");
-  }
+  if (!saved) throw new PersistenceError("Invalid response from API server");
+  return saved;
 }
 
 /**

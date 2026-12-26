@@ -1,21 +1,31 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   finalizeSuccessfulSave,
+  flushSessionSave,
   handlePersistenceError,
   handleSaveToServer,
   getConsecutiveSaveFailures,
   resetPersistenceManager,
 } from "$lib/storage/manager.svelte";
 import { PersistenceError } from "$lib/storage/api";
+import { loadFromApi } from "$lib/storage/load-pipeline";
+import { serializeLayoutToYaml } from "$lib/utils/yaml";
 import {
   getServerBaseUpdatedAt,
+  getServerSavedAt,
   setServerBaseUpdatedAt,
 } from "$lib/storage/server-base";
-import { loadSessionWithTimestamp } from "$lib/storage/working-copy";
+import {
+  loadSessionWithTimestamp,
+  saveSession,
+} from "$lib/storage/working-copy";
 import { getLayoutStore, resetLayoutStore } from "$lib/stores/layout.svelte";
 import { getToastStore, resetToastStore } from "$lib/stores/toast.svelte";
 import { getImageStore, resetImageStore } from "$lib/stores/images.svelte";
 import { setApiAvailable } from "$lib/storage/availability.svelte";
+import { render } from "@testing-library/svelte";
+import { tick } from "svelte";
+import TestPersistenceAutosave from "./helpers/TestPersistenceAutosave.svelte";
 import { createTestLayout } from "./factories";
 
 /**
@@ -179,11 +189,32 @@ describe("echo threads into the next PUT header", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const firstHeaders = new Headers(fetchMock.mock.calls[0][1].headers);
-    expect(firstHeaders.has("X-Rackula-Updated-At")).toBe(false);
+    expect(firstHeaders.get("X-Rackula-Updated-At")).toBe("none");
     const secondHeaders = new Headers(fetchMock.mock.calls[1][1].headers);
     expect(secondHeaders.get("X-Rackula-Updated-At")).toBe(
       "2026-06-14T10:00:00.000Z",
     );
+  });
+
+  // Restoring a snapshot clears the base so the server backs up its copy. A
+  // save already in flight must not put a base back, or the version it stored
+  // is overwritten with no backup (#3765).
+  it("does not restore a base that was cleared while a save was in flight", async () => {
+    const layoutStore = getLayoutStore();
+    layoutStore.loadLayout(createTestLayout({ metadata: { id: UUID } }));
+    layoutStore.markStarted();
+    setServerBaseUpdatedAt("2026-06-14T09:00:00.000Z");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        setServerBaseUpdatedAt(null);
+        return putResponse("2026-06-14T10:00:00.000Z");
+      }),
+    );
+
+    await handleSaveToServer(false);
+
+    expect(getServerBaseUpdatedAt()).toBeNull();
   });
 });
 
@@ -264,5 +295,219 @@ describe("server-mode save stays dirty when an asset write fails (#1426)", () =>
 
     expect(ok).toBe(false);
     expect(layoutStore.isDirty).toBe(true);
+  });
+
+  const SAVED_AT = "2026-06-14T10:00:00.000Z";
+
+  /** Open a layout with one unsaved user image. */
+  function openLayoutWithImage(): void {
+    const layoutStore = getLayoutStore();
+    layoutStore.loadLayout(createTestLayout({ metadata: { id: UUID } }));
+    layoutStore.markStarted();
+    getImageStore().setDeviceImage(PLACEMENT_KEY, "front", {
+      blob: new Blob([PNG_BYTES], { type: "image/png" }),
+      dataUrl: `data:image/png;base64,${btoa(String.fromCharCode(...PNG_BYTES))}`,
+      filename: "front.png",
+    });
+    layoutStore.markDirty();
+  }
+
+  /**
+   * The layout PUT succeeds with SAVED_AT and every image upload fails.
+   * `beforeUploadFails` runs while the upload is in flight.
+   */
+  function stubFailingUpload(beforeUploadFails: () => void = () => {}): void {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const u = url.toString();
+        if ((init?.method ?? "GET") === "GET") {
+          return new Response(JSON.stringify({ assets: [] }), { status: 200 });
+        }
+        if (u.includes("/assets/")) {
+          beforeUploadFails();
+          return new Response(JSON.stringify({ error: "boom" }), {
+            status: 500,
+          });
+        }
+        return new Response(JSON.stringify({ id: UUID, updatedAt: SAVED_AT }), {
+          status: 200,
+        });
+      }),
+    );
+  }
+
+  // The layout itself was saved. Keeping the older base would make every retry
+  // look like a conflict, and each one would use up a server snapshot (#3765).
+  it("uses the saved version as the base after an image upload fails", async () => {
+    openLayoutWithImage();
+    setServerBaseUpdatedAt("2026-06-14T09:00:00.000Z");
+    stubFailingUpload();
+
+    expect(await handleSaveToServer()).toBe(false);
+
+    expect(getServerBaseUpdatedAt()).toBe(SAVED_AT);
+    expect(getLayoutStore().isDirty).toBe(true);
+  });
+
+  // Storage details shows this as "Last saved", so it must mean images too.
+  it("reports the last completed save, not a layout whose image failed", async () => {
+    const loadedAt = "2026-06-14T09:00:00.000Z";
+    openLayoutWithImage();
+    setServerBaseUpdatedAt(loadedAt);
+    stubFailingUpload();
+
+    expect(await handleSaveToServer()).toBe(false);
+    expect(getServerSavedAt()).toBe(loadedAt);
+
+    finalizeSuccessfulSave(true, SAVED_AT);
+    expect(getServerSavedAt()).toBe(SAVED_AT);
+  });
+
+  // After a reload, a stored base that matches the server means "nothing to
+  // compare", so the next save would overwrite the server with no backup.
+  it("stores the working copy with the last completed save as its base", async () => {
+    const loadedAt = "2026-06-14T09:00:00.000Z";
+    vi.useFakeTimers();
+    try {
+      openLayoutWithImage();
+      setServerBaseUpdatedAt(loadedAt);
+      const view = render(TestPersistenceAutosave);
+      await tick();
+      stubFailingUpload(() => flushSessionSave());
+
+      expect(await handleSaveToServer()).toBe(false);
+
+      expect(getServerBaseUpdatedAt()).toBe(SAVED_AT);
+      expect(loadSessionWithTimestamp()?.serverUpdatedAt).toBe(loadedAt);
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // All tabs share one stored working copy. Until a save finishes, the copy in
+  // the slot may be another tab's only record of its edits (#3765).
+  it("leaves the stored working copy alone when an image upload fails", async () => {
+    openLayoutWithImage();
+    const otherTab = createTestLayout({
+      name: "Other tab",
+      metadata: { id: UUID },
+    });
+    stubFailingUpload();
+    saveSession(otherTab, { changesSinceExport: 1, hasEverExported: false });
+
+    expect(await handleSaveToServer()).toBe(false);
+
+    expect(loadSessionWithTimestamp()?.layout.name).toBe("Other tab");
+  });
+
+  it("gives an overlapping save the saved version as its base", async () => {
+    openLayoutWithImage();
+    const bases: Array<string | null> = [];
+    let releaseUpload = (): void => {};
+    const uploadHeld = new Promise<void>((resolve) => {
+      releaseUpload = resolve;
+    });
+    let uploadStarted = (): void => {};
+    const uploading = new Promise<void>((resolve) => {
+      uploadStarted = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        if ((init?.method ?? "GET") === "GET") {
+          return new Response(JSON.stringify({ assets: [] }), { status: 200 });
+        }
+        if (url.toString().includes("/assets/")) {
+          uploadStarted();
+          await uploadHeld;
+          return new Response("{}", { status: 200 });
+        }
+        bases.push(new Headers(init?.headers).get("X-Rackula-Updated-At"));
+        const updatedAt = `2026-06-14T1${bases.length}:00:00.000Z`;
+        return new Response(JSON.stringify({ id: UUID, updatedAt }), {
+          status: 200,
+        });
+      }),
+    );
+
+    const first = handleSaveToServer();
+    await uploading;
+    const second = handleSaveToServer();
+    releaseUpload();
+    await Promise.all([first, second]);
+
+    expect(bases).toEqual(["none", "2026-06-14T11:00:00.000Z"]);
+    // The first save settling must not move the base back to its own version.
+    expect(getServerBaseUpdatedAt()).toBe("2026-06-14T12:00:00.000Z");
+  });
+
+  it("does not move the base backwards when an older save settles last", () => {
+    openLayoutWithImage();
+    setServerBaseUpdatedAt("2026-06-14T12:00:00.000Z");
+
+    finalizeSuccessfulSave(false, "2026-06-14T11:00:00.000Z");
+
+    expect(getServerBaseUpdatedAt()).toBe("2026-06-14T12:00:00.000Z");
+  });
+
+  it("keeps the reopened copy's base when an earlier save is stored after it", async () => {
+    const reopenedAt = "2026-06-14T09:00:00.000Z";
+    openLayoutWithImage();
+    const storedYaml = await serializeLayoutToYaml(getLayoutStore().layout);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const isAsset = url.toString().includes("/assets/");
+        if ((init?.method ?? "GET") === "GET") {
+          return isAsset
+            ? new Response(JSON.stringify({ assets: [] }), { status: 200 })
+            : new Response(storedYaml, {
+                status: 200,
+                headers: { "X-Rackula-Updated-At": reopenedAt },
+              });
+        }
+        if (isAsset) return new Response("{}", { status: 500 });
+        // The user reopens the layout while this save is on its way.
+        expect(await loadFromApi(UUID)).toBe(true);
+        return new Response(JSON.stringify({ id: UUID, updatedAt: SAVED_AT }), {
+          status: 200,
+        });
+      }),
+    );
+
+    expect(await handleSaveToServer()).toBe(false);
+
+    // The open copy is not based on what the save stored, so the next save
+    // must look like a conflict and make the server back that version up.
+    expect(getServerBaseUpdatedAt()).toBe(reopenedAt);
+  });
+
+  it("does not restore a base that was cleared before the upload failed", async () => {
+    openLayoutWithImage();
+    setServerBaseUpdatedAt("2026-06-14T09:00:00.000Z");
+    stubFailingUpload(() => setServerBaseUpdatedAt(null));
+
+    expect(await handleSaveToServer()).toBe(false);
+
+    expect(getServerBaseUpdatedAt()).toBeNull();
+  });
+
+  it("does not move the base when a different layout is open by the time the upload fails", async () => {
+    const otherBase = "2026-06-14T12:00:00.000Z";
+    openLayoutWithImage();
+    stubFailingUpload(() => {
+      getLayoutStore().loadLayout(
+        createTestLayout({
+          metadata: { id: "55555555-5555-4555-8555-555555555555" },
+        }),
+      );
+      setServerBaseUpdatedAt(otherBase);
+    });
+
+    expect(await handleSaveToServer()).toBe(false);
+
+    expect(getServerBaseUpdatedAt()).toBe(otherBase);
   });
 });

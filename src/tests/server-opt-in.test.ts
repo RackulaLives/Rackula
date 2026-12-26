@@ -65,6 +65,7 @@ import {
   isApiAvailable,
   resetAvailabilityState,
 } from "$lib/storage/availability.svelte";
+import { getServerBaseUpdatedAt } from "$lib/storage/server-base";
 
 describe("switchToServerMode", () => {
   const original = window.__RACKULA_CONFIG__;
@@ -100,6 +101,52 @@ describe("switchToServerMode", () => {
     expect(apiMocks.saveLayoutToServer).toHaveBeenCalledTimes(1);
     expect(getStorageModeOverride()).toBe("server");
     expect(isApiAvailable()).toBe(true);
+  });
+
+  // An autosave can start while the images upload. With the older base it would
+  // look like a conflict and use up a server snapshot (#3765).
+  it("takes the stored version as the base while images are still uploading", async () => {
+    const storedAt = "2026-06-14T10:00:00.000Z";
+    let baseDuringUpload: string | null = null;
+    apiMocks.saveLayoutToServer.mockImplementation(
+      async (
+        _layout?: unknown,
+        _images?: unknown,
+        _base?: unknown,
+        onCommitted?: (updatedAt: string) => void,
+      ) => {
+        onCommitted?.(storedAt);
+        baseDuringUpload = getServerBaseUpdatedAt();
+        return { id: "uuid-1", updatedAt: storedAt };
+      },
+    );
+
+    await switchToServerMode();
+
+    expect(baseDuringUpload).toBe(storedAt);
+  });
+
+  it("does not give another layout the uploaded layout's version as its base", async () => {
+    const uploaded = storeMocks.layout;
+    let baseDuringUpload: string | null = "unset";
+    apiMocks.saveLayoutToServer.mockImplementation(
+      async (
+        _layout?: unknown,
+        _images?: unknown,
+        _base?: unknown,
+        onCommitted?: (updatedAt: string) => void,
+      ) => {
+        storeMocks.layout = { name: "Other", metadata: { id: "uuid-2" } };
+        onCommitted?.("2026-06-14T10:00:00.000Z");
+        baseDuringUpload = getServerBaseUpdatedAt();
+        return { id: "uuid-1", updatedAt: "2026-06-14T10:00:00.000Z" };
+      },
+    );
+
+    await switchToServerMode();
+    storeMocks.layout = uploaded;
+
+    expect(baseDuringUpload).toBeNull();
   });
 
   it("does not switch when the server is no longer reachable", async () => {

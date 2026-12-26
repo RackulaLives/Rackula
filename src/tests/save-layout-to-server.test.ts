@@ -120,7 +120,10 @@ function makeRoutedFetch(opts?: {
           id: SERVER_UUID,
           updatedAt: "2026-06-20T00:00:00.000Z",
         }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
       );
     },
   );
@@ -420,14 +423,102 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
         c.url.endsWith(`/assets/${SERVER_UUID}/${DEVICE_ID}/rear`),
     );
     expect(rearPut).toBeUndefined();
-    // The desired front face is re-PUT (DELETE-then-PUT dodges the 507 on an
-    // at-limit replace).
+    // The desired front face is uploaded over the stored copy.
     const frontPut = calls.find(
       (c) =>
         c.method === "PUT" &&
         c.url.endsWith(`/assets/${SERVER_UUID}/${DEVICE_ID}/front`),
     );
     expect(frontPut).toBeDefined();
+  });
+
+  it("reports the saved version before it writes any image", async () => {
+    const { fetchMock, calls } = makeRoutedFetch({ failAssetPut: true });
+    vi.stubGlobal("fetch", fetchMock);
+    let assetCallsAtCommit: number | null = null;
+    const onCommitted = vi.fn(() => {
+      assetCallsAtCommit = calls.filter((c) =>
+        c.url.includes("/assets/"),
+      ).length;
+    });
+
+    await expect(
+      saveLayoutToServer(
+        createTestLayout({ metadata: { id: SERVER_UUID } }),
+        imageMap([[PLACEMENT_KEY, userFace()]]),
+        null,
+        onCommitted,
+      ),
+    ).rejects.toThrow("boom");
+
+    expect(onCommitted).toHaveBeenCalledWith("2026-06-20T00:00:00.000Z");
+    expect(assetCallsAtCommit).toBe(0);
+  });
+
+  // The layout request's 10s timeout also covers reading its response. Reading
+  // it after the images made every slow save fail (#3765).
+  it("saves when the images take longer than the layout request's timeout", async () => {
+    let imagesStarted = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) => {
+        if (url.toString().includes("/assets/")) {
+          imagesStarted = true;
+          return new Response(JSON.stringify({ assets: [] }), { status: 200 });
+        }
+        const response = new Response(null, { status: 200 });
+        response.json = async () => {
+          if (imagesStarted)
+            throw new DOMException("timed out", "TimeoutError");
+          return { id: SERVER_UUID, updatedAt: "2026-06-20T00:00:00.000Z" };
+        };
+        return response;
+      }),
+    );
+
+    const result = await saveLayoutToServer(
+      createTestLayout({ metadata: { id: SERVER_UUID } }),
+      imageMap([[PLACEMENT_KEY, userFace()]]),
+      null,
+    );
+
+    expect(result.updatedAt).toBe("2026-06-20T00:00:00.000Z");
+  });
+
+  it("never deletes an image it is replacing, even when the upload fails", async () => {
+    const { fetchMock, calls } = makeRoutedFetch({
+      listing: [{ deviceSlug: DEVICE_ID, face: "front", ext: "png", size: 16 }],
+      failAssetPut: true,
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      saveLayoutToServer(
+        createTestLayout({ metadata: { id: SERVER_UUID } }),
+        imageMap([[PLACEMENT_KEY, userFace()]]),
+        null,
+      ),
+    ).rejects.toThrow();
+
+    expect(calls.filter((c) => c.method === "DELETE")).toEqual([]);
+  });
+
+  it("deletes removed images before uploading new ones, so a full layout can swap", async () => {
+    const { fetchMock, calls } = makeRoutedFetch({
+      listing: [{ deviceSlug: DEVICE_ID, face: "rear", ext: "png", size: 16 }],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await saveLayoutToServer(
+      createTestLayout({ metadata: { id: SERVER_UUID } }),
+      imageMap([[PLACEMENT_KEY, userFace()]]),
+      null,
+    );
+
+    const assetWrites = calls
+      .filter((c) => c.method !== "GET" && c.url.includes("/assets/"))
+      .map((c) => `${c.method} ${c.url.split("/").pop()}`);
+    expect(assetWrites).toEqual(["DELETE rear", "PUT front"]);
   });
 
   // #3404: a face the layout still references but that is not in memory (its

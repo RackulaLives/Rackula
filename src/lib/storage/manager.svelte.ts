@@ -13,7 +13,14 @@ import {
   loadSavedLayout,
 } from "./api";
 import { saveSession, clearSession } from "./working-copy";
-import { getServerBaseUpdatedAt, setServerBaseUpdatedAt } from "./server-base";
+import {
+  advanceServerBase,
+  completeServerSave,
+  getServerBaseGeneration,
+  getServerBaseUpdatedAt,
+  getServerSavedAt,
+  setServerBaseUpdatedAt,
+} from "./server-base";
 import { upsertServerLibraryItem } from "./server-library.svelte";
 import { loadFromFile } from "./load-pipeline";
 import { runOpenFileFlow } from "$lib/actions/open-file-trigger";
@@ -204,6 +211,12 @@ export interface CompletedSaveContext {
    * omitted value counts as "not abandoned".
    */
   abandonGeneration?: number;
+  /**
+   * {@link getServerBaseGeneration} when this save started. If the base has
+   * been set or cleared since, this save must not move it. Omitted counts as
+   * current.
+   */
+  baseGeneration?: number;
 }
 
 /**
@@ -325,7 +338,7 @@ export function finalizeSuccessfulSave(
     cancelSessionSave();
   }
   if (newUpdatedAt) {
-    setServerBaseUpdatedAt(newUpdatedAt);
+    completeServerSave(newUpdatedAt, completed?.baseGeneration);
   }
   if (clearDirtyState || newUpdatedAt) {
     saveSession(
@@ -334,9 +347,29 @@ export function finalizeSuccessfulSave(
         changesSinceExport: layoutStore.changesSinceExport,
         hasEverExported: layoutStore.hasEverExported,
       },
-      getServerBaseUpdatedAt(),
+      getServerSavedAt(),
     );
   }
+}
+
+/**
+ * Record that a save's layout is on the server, before its images are written
+ * (#3765). Waiting for the images would leave an overlapping save, or a retry
+ * after a failed image, with an older base. The server would read that as a
+ * conflict and use up one of its few snapshots. The layout stays dirty. Does
+ * nothing when the working copy this save belonged to is no longer open.
+ *
+ * Memory only. The stored working copy is one slot shared by every tab, and
+ * until this save finishes it may be another tab's only record of its edits.
+ */
+function adoptCommittedBase(
+  updatedAt: string,
+  completed: CompletedSaveContext,
+): void {
+  if (completed.abandonGeneration !== _abandonGeneration) return;
+  const openLayoutId = getLayoutStore().layout.metadata?.id;
+  if (completed.layout.metadata?.id !== openLayoutId) return;
+  advanceServerBase(updatedAt, completed.baseGeneration);
 }
 
 function handleSaveFailure(
@@ -459,14 +492,24 @@ export async function handleSaveToServer(isManual = false): Promise<boolean> {
       _serverSavePending = false;
     }
     const snapshot = structuredClone($state.snapshot(layoutStore.layout));
+    const completed: CompletedSaveContext = {
+      layout: snapshot,
+      abandonGeneration,
+      baseGeneration: getServerBaseGeneration(),
+    };
     const imagesSnapshot = getImageStore().getUserImages();
     const result = await trackInFlightSave(
-      saveLayoutToServer(snapshot, imagesSnapshot, getServerBaseUpdatedAt()),
+      saveLayoutToServer(
+        snapshot,
+        imagesSnapshot,
+        getServerBaseUpdatedAt(),
+        (updatedAt) => adoptCommittedBase(updatedAt, completed),
+      ),
     );
     finalizeSuccessfulSave(
       scheduleId === _serverSaveScheduleId,
       result.updatedAt,
-      { layout: snapshot, abandonGeneration },
+      completed,
     );
     if (isManual) {
       toastStore.showToast("Layout saved", "success", 3000);
@@ -715,7 +758,7 @@ export function flushSessionSave(): void {
         changesSinceExport: layoutStore.changesSinceExport,
         hasEverExported: layoutStore.hasEverExported,
       },
-      getServerBaseUpdatedAt(),
+      getServerSavedAt(),
     );
   }
 }
@@ -809,7 +852,7 @@ export function initPersistenceEffects(): void {
             changesSinceExport: layoutStore.changesSinceExport,
             hasEverExported: layoutStore.hasEverExported,
           },
-          getServerBaseUpdatedAt(),
+          getServerSavedAt(),
         );
         saveDebounceTimer = null;
         _sessionSavePending = false;
@@ -859,12 +902,19 @@ export function initPersistenceEffects(): void {
       serverSaveTimer = null;
       _serverSavePending = false;
       _saveStatus = "saving";
+      const completed: CompletedSaveContext = {
+        layout: snapshot,
+        abandonGeneration,
+        // Captured with the base below, not when the save was scheduled.
+        baseGeneration: getServerBaseGeneration(),
+      };
       try {
         const result = await trackInFlightSave(
           saveLayoutToServer(
             snapshot,
             imagesSnapshot,
             getServerBaseUpdatedAt(),
+            (updatedAt) => adoptCommittedBase(updatedAt, completed),
           ),
         );
         // Only clear dirty/session state if no newer save was scheduled while
@@ -872,7 +922,7 @@ export function initPersistenceEffects(): void {
         finalizeSuccessfulSave(
           scheduleId === _serverSaveScheduleId,
           result.updatedAt,
-          { layout: snapshot, abandonGeneration },
+          completed,
         );
       } catch (e) {
         persistenceDebug.api("Auto-save failed: %O", e);

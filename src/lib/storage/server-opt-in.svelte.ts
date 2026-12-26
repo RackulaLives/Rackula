@@ -17,7 +17,11 @@ import {
   clearStorageModeOverride,
   getStorageModeOverride,
 } from "./availability.svelte";
-import { setServerBaseUpdatedAt } from "./server-base";
+import {
+  advanceServerBase,
+  getServerBaseGeneration,
+  setServerBaseUpdatedAt,
+} from "./server-base";
 import { clearSession } from "./working-copy";
 import { getLayoutStore } from "$lib/stores/layout.svelte";
 import { getImageStore } from "$lib/stores/images.svelte";
@@ -95,12 +99,19 @@ async function commitSwitch(base: string | null): Promise<SwitchResult> {
     // (possibly slow, image-heavy) upload echoes this base rather than a null
     // one, keeping the divergence-snapshot check honest mid-upload (#2608).
     setServerBaseUpdatedAt(base);
+    const baseGeneration = getServerBaseGeneration();
+    const uploadedId = layoutStore.layout.metadata?.id;
     try {
       // $state.snapshot already returns a detached deep copy safe to hand off.
       await saveLayoutToServer(
         $state.snapshot(layoutStore.layout),
         getImageStore().getUserImages(),
         base,
+        (updatedAt) => {
+          // Switching tabs opens another layout without setting a new base.
+          if (getLayoutStore().layout.metadata?.id !== uploadedId) return;
+          advanceServerBase(updatedAt, baseGeneration);
+        },
       );
     } catch (error) {
       // Revert the opt-in so a failed upload leaves the user honestly in browser
