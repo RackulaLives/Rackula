@@ -151,7 +151,7 @@ describe("nginx API proxy query string preservation", () => {
       expect(map, "missing write method map").toContain(
         '"~*^POST:text/yaml(;|$)" 1;',
       );
-      expect(map).not.toMatch(/POST(?!:text\/yaml)/);
+      expect(map).not.toMatch(/POST(?!:text\/yaml)/i);
     });
 
     it("allows uploads up to the API's 5MB image limit", () => {
