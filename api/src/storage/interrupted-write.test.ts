@@ -234,6 +234,112 @@ describe("temp files left by a crash", () => {
   });
 });
 
+describe("snapshots folder", () => {
+  it("neither lists nor counts files that are not snapshots, and clears leftovers", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const first = await saveSnapshot(UUID, layoutYaml("Lab", "first"));
+    const dir = join(await layoutFolder(), "snapshots");
+    const leftover = join(dir, `${first!.filename}.deadbeef.tmp`);
+    await writeFile(leftover, "version: ");
+    for (let i = 0; i < 5; i += 1) {
+      await writeFile(join(dir, `._lab~20990101-00000${i}.yaml`), "sidecar");
+    }
+
+    const listed = await listSnapshots(UUID);
+    expect(listed?.map((s) => s.filename)).toEqual([first!.filename]);
+
+    await saveSnapshot(UUID, layoutYaml("Lab", "second"));
+    expect(await getSnapshot(UUID, first!.filename)).toBe(
+      layoutYaml("Lab", "first"),
+    );
+    expect(await readdir(dir)).not.toContain(`${first!.filename}.deadbeef.tmp`);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "keeps a snapshot inside its folder while writing it",
+    async () => {
+      await saveLayout(layoutYaml("Lab", "o"), UUID);
+      const folder = await layoutFolder();
+      await mkdir(join(folder, "snapshots"));
+      // A write anywhere else in the layout folder now fails.
+      await chmod(folder, 0o500);
+      try {
+        const saved = await saveSnapshot(UUID, layoutYaml("Lab", "s"));
+        expect(await getSnapshot(UUID, saved!.filename)).toBe(
+          layoutYaml("Lab", "s"),
+        );
+      } finally {
+        await chmod(folder, 0o700);
+      }
+    },
+  );
+});
+
+describe.skipIf(process.platform === "win32")("directory flush", () => {
+  /** Run `fn`, calling `onSync` with the inode of every directory flushed. */
+  async function withDirectorySync(
+    onSync: (inode: number) => void,
+    fn: () => Promise<void>,
+  ): Promise<void> {
+    const probe = await open(testDir, "r");
+    const proto = Object.getPrototypeOf(probe) as typeof probe;
+    await probe.close();
+    const realSync = proto.sync;
+    const spy = spyOn(proto, "sync").mockImplementation(async function (
+      this: typeof probe,
+    ) {
+      const stats = await this.stat();
+      if (stats.isDirectory()) onSync(stats.ino);
+      return realSync.call(this);
+    });
+    try {
+      await fn();
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  function failWith(code: string): () => void {
+    return () => {
+      throw Object.assign(new Error(code), { code });
+    };
+  }
+
+  it("does not overwrite the layout when its snapshot cannot be flushed", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+
+    await withDirectorySync(failWith("EIO"), async () => {
+      await expect(
+        saveLayout(layoutYaml("Lab", "n"), UUID, STALE_ECHO),
+      ).rejects.toThrow("EIO");
+    });
+
+    expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "o"));
+  });
+
+  it("still saves where directories cannot be flushed", async () => {
+    await withDirectorySync(failWith("EINVAL"), async () => {
+      await saveLayout(layoutYaml("Lab", "n"), UUID);
+    });
+
+    expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "n"));
+  });
+
+  it("flushes the data folder when a layout folder is created or renamed", async () => {
+    const dataDir = (await stat(testDir)).ino;
+    for (const name of ["Lab", "New Lab"]) {
+      const flushed = new Set<number>();
+      await withDirectorySync(
+        (inode) => flushed.add(inode),
+        async () => {
+          await saveLayout(layoutYaml(name, "o"), UUID);
+        },
+      );
+      expect(flushed.has(dataDir)).toBe(true);
+    }
+  });
+});
+
 describe("other files beside the layout", () => {
   // Which file a directory listing returns first varies by filesystem, so each
   // case runs over several names to cover both orders.
@@ -333,8 +439,9 @@ describe.skipIf(process.platform === "win32")("file mode", () => {
     // as owned by someone else, so chmod fails with EPERM.
     await saveLayout(layoutYaml("Lab", "o"), UUID);
     const path = join(await layoutFolder(), "lab.rackula.yaml");
-    // The umask strips bits from this mode, so the save has to try chmod.
+    // This umask strips bits from this mode, so the save has to try chmod.
     await chmod(path, 0o666);
+    const previousUmask = process.umask(0o022);
 
     const probe = await open(path, "r");
     const refusedChmod = spyOn(
@@ -349,6 +456,7 @@ describe.skipIf(process.platform === "win32")("file mode", () => {
       expect(refusedChmod).toHaveBeenCalled();
     } finally {
       refusedChmod.mockRestore();
+      process.umask(previousUmask);
     }
 
     expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "n"));

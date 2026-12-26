@@ -208,13 +208,21 @@ function compareSnapshotNamesDesc(a: string, b: string): number {
 }
 
 /**
+ * True for snapshot files, false for anything else in snapshots/: temp files
+ * and the "._" sidecars macOS writes on exFAT and network drives.
+ */
+function isSnapshotFile(name: string): boolean {
+  return SNAPSHOT_NAME_PATTERN.test(name) && !name.startsWith("._");
+}
+
+/**
  * Delete oldest snapshots so at most MAX_SNAPSHOTS_PER_LAYOUT remain
  */
 async function pruneSnapshots(snapshotsDir: string): Promise<void> {
   const entries = await readdir(snapshotsDir, { withFileTypes: true });
   const files: Array<{ name: string; mtimeMs: number }> = [];
   for (const entry of entries) {
-    if (!entry.isFile()) continue;
+    if (!entry.isFile() || !isSnapshotFile(entry.name)) continue;
     const stats = await stat(join(snapshotsDir, entry.name));
     files.push({ name: entry.name, mtimeMs: stats.mtimeMs });
   }
@@ -247,6 +255,8 @@ async function writeSnapshot(
 
   const snapshotsDir = join(folderPath, SNAPSHOTS_DIR);
   await mkdir(snapshotsDir, { recursive: true });
+  await syncDirectory(folderPath);
+  await removeStaleTempFiles(snapshotsDir);
 
   const timestamp = formatSnapshotTimestamp(new Date());
   let filename = `${baseName}~${timestamp}.yaml`;
@@ -256,11 +266,7 @@ async function writeSnapshot(
     filename = `${baseName}~${timestamp}-${suffix}.yaml`;
     suffix += 1;
   }
-  // The temp file goes in the layout folder because every file in snapshots/
-  // is listed and counts toward the prune bound.
-  await writeFileAtomic(join(snapshotsDir, filename), yamlContent, {
-    tempDir: folderPath,
-  });
+  await writeFileAtomic(join(snapshotsDir, filename), yamlContent);
 
   await pruneSnapshots(snapshotsDir);
   return filename;
@@ -291,7 +297,7 @@ export async function listSnapshots(
 
   const snapshots: SnapshotListItem[] = [];
   for (const entry of entries) {
-    if (!entry.isFile()) continue;
+    if (!entry.isFile() || !isSnapshotFile(entry.name)) continue;
     const stats = await stat(join(snapshotsDir, entry.name));
     snapshots.push({
       filename: entry.name,
@@ -921,6 +927,9 @@ export async function saveLayout(
 
     // Create folder if it doesn't exist
     await mkdir(folderPath, { recursive: true });
+    if (isNew || folderRenamed) {
+      await syncDirectory(getDataDir());
+    }
     await removeStaleTempFiles(folderPath);
 
     // The layout name also names the YAML file. Rename the stored copy rather

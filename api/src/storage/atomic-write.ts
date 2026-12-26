@@ -52,8 +52,27 @@ export async function replaceFile(from: string, to: string): Promise<void> {
 }
 
 /**
- * Flush a directory so a completed rename survives power loss. Best effort:
- * Windows cannot open directories and some network filesystems reject the call.
+ * Errors that mean a directory cannot be flushed here, rather than that a flush
+ * failed: some network and FUSE filesystems reject the call, and a folder that
+ * was just renamed or deleted has nothing left to flush.
+ */
+const DIRECTORY_SYNC_UNSUPPORTED_CODES = new Set([
+  "EACCES",
+  "EBADF",
+  "EINVAL",
+  "EISDIR",
+  "ENOENT",
+  "ENOSYS",
+  "ENOTSUP",
+  "EOPNOTSUPP",
+  "EPERM",
+]);
+
+/**
+ * Flush a directory so entries created or renamed in it survive power loss.
+ * Does nothing where that is unsupported (always so on Windows); a real I/O
+ * error is thrown, so callers never replace data on the strength of a failed
+ * flush.
  */
 export async function syncDirectory(dir: string): Promise<void> {
   if (IS_WINDOWS) return;
@@ -64,8 +83,9 @@ export async function syncDirectory(dir: string): Promise<void> {
     } finally {
       await handle.close();
     }
-  } catch {
-    // The rename itself already succeeded.
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "";
+    if (!DIRECTORY_SYNC_UNSUPPORTED_CODES.has(code)) throw error;
   }
 }
 
@@ -115,8 +135,6 @@ async function createTempFile(
 }
 
 export interface AtomicWriteOptions {
-  /** Where to put the temp file. Must be on the target's filesystem. */
-  tempDir?: string;
   /** Guarantee the new file's mtime is strictly later than this. */
   newerThanMs?: number;
 }
@@ -131,9 +149,8 @@ export async function writeFileAtomic(
   options: AtomicWriteOptions = {},
 ): Promise<Date> {
   const tempName = `${basename(path)}.${randomUUID().slice(0, 8)}.tmp`;
-  const targetDir = dirname(path);
-  const tempDir = options.tempDir ?? targetDir;
-  const tempPath = join(tempDir, tempName);
+  const dir = dirname(path);
+  const tempPath = join(dir, tempName);
 
   activeTempFiles.add(tempName);
   try {
@@ -155,8 +172,7 @@ export async function writeFileAtomic(
       await handle.close();
     }
     await replaceFile(tempPath, path);
-    await syncDirectory(targetDir);
-    if (tempDir !== targetDir) await syncDirectory(tempDir);
+    await syncDirectory(dir);
     return mtime;
   } catch (error) {
     await rm(tempPath, { force: true }).catch(() => {});
