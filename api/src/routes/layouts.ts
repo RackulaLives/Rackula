@@ -8,8 +8,8 @@
  * DELETE /layouts/:uuid           - Delete layout
  * GET    /layouts/:uuid/snapshots           - List pre-overwrite snapshots
  * GET    /layouts/:uuid/snapshots/:filename - Get a snapshot's YAML content
- * PUT    /layouts/:uuid/snapshots           - Upload a losing local copy as a snapshot
- * POST   /layouts/:uuid/snapshots           - Same, for older clients
+ * PUT    /layouts/:uuid/snapshots           - Upload a losing local copy as a snapshot (once per content)
+ * POST   /layouts/:uuid/snapshots           - Same for older clients, stored every time
  * GET    /layouts/:uuid/pre-carrier-backup  - Get the durable pre-carrier-migration backup
  *
  * When accessed through nginx proxy (recommended), the same routes are
@@ -335,9 +335,20 @@ layouts.on(["PUT", "POST"], "/:uuid/snapshots", async (c) => {
       return c.json({ error: parseResult.error }, parseResult.status);
     }
 
-    const result = await c
-      .get("storage")
-      .saveSnapshot(uuidResult.data, yamlContent);
+    // Repeating a PUT must change nothing, so a copy that is already kept is not
+    // stored again: that would push an older snapshot out.
+    const storage = c.get("storage");
+    if (c.req.method === "PUT") {
+      const kept = (await storage.listSnapshots(uuidResult.data)) ?? [];
+      for (const { filename } of kept) {
+        const content = await storage.getSnapshot(uuidResult.data, filename);
+        if (content === yamlContent) {
+          return c.json({ filename, message: "Snapshot already saved" }, 200);
+        }
+      }
+    }
+
+    const result = await storage.saveSnapshot(uuidResult.data, yamlContent);
     if (!result) {
       return c.json({ error: "Layout not found" }, 404);
     }

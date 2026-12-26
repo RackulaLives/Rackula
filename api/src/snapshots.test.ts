@@ -585,6 +585,39 @@ describe("PUT /layouts/:uuid/snapshots", () => {
     expect(await snapshotFilesOnDisk(TEST_UUID)).toEqual([filename]);
   });
 
+  // A connection can drop after the server stored the copy. The repeat must not
+  // store it again, or it pushes an older snapshot out of the five kept.
+  it("keeps one snapshot when the same upload is repeated", async () => {
+    const app = await createApp(buildEnv());
+    await putLayout(app, TEST_UUID, createLayoutYaml("My Layout", "v1"));
+    const copy = createLayoutYaml("My Layout", "losing-local-copy");
+
+    const first = await postSnapshot(app, TEST_UUID, copy, {}, "PUT");
+    const other = createLayoutYaml("My Layout", "another-copy");
+    await postSnapshot(app, TEST_UUID, other, {}, "PUT");
+    const before = await snapshotFilesOnDisk(TEST_UUID);
+
+    const repeat = await postSnapshot(app, TEST_UUID, copy, {}, "PUT");
+
+    expect(repeat.status).toBe(200);
+    expect((await repeat.json()).filename).toBe((await first.json()).filename);
+    expect((await snapshotFilesOnDisk(TEST_UUID)).sort()).toEqual(
+      before.sort(),
+    );
+  });
+
+  it("returns 404 for a layout that does not exist", async () => {
+    const app = await createApp(buildEnv());
+    const response = await postSnapshot(
+      app,
+      UNKNOWN_UUID,
+      createLayoutYaml("My Layout", "v1"),
+      {},
+      "PUT",
+    );
+    expect(response.status).toBe(404);
+  });
+
   it("refuses an upload with a missing or wrong write token", async () => {
     const app = await createApp(
       buildEnv({ RACKULA_API_WRITE_TOKEN: TEST_TOKEN }),
