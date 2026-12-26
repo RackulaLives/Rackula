@@ -107,7 +107,9 @@ export async function createDesktopApi(
       );
       const init: RequestInit & { duplex: "half" } = { body, duplex: "half" };
       const response = await app.fetch(body ? new Request(req, init) : req);
-      if (connected) return response;
+      // And after it: a save to a folder that the driver recreated on the disk
+      // underneath must not count as saved.
+      if (connected && (await isDataDirConnected())) return response;
     }
     // The web app then shows it is offline and keeps changes in its own copy.
     return Response.json(
