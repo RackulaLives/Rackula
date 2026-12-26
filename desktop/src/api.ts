@@ -94,7 +94,11 @@ export async function createDesktopApi(
   }
 
   async function handle(req: Request): Promise<Response> {
-    if (await isDataDirConnected()) return app.fetch(req);
+    // Read the body first, so the folder cannot disappear while it arrives.
+    const complete = req.body
+      ? new Request(req, { body: await req.arrayBuffer() })
+      : req;
+    if (await isDataDirConnected()) return app.fetch(complete);
     // The web app then shows it is offline and keeps changes in its own copy.
     return Response.json(
       { error: "The data folder is not available" },

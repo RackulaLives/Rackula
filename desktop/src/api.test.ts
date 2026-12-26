@@ -211,6 +211,18 @@ describe("when the data folder disappears", () => {
     await rename(away, folderA);
     expect((await api.fetch(putRequest(LAYOUT_ID))).ok).toBe(true);
   });
+
+  it("refuses a save whose folder disappears while it waits for its body", async () => {
+    const api = await createDesktopApi(folderA);
+    const held = heldPutRequest(LAYOUT_ID);
+    const save = api.fetch(held.request);
+    await delay(20);
+    await rm(folderA, { recursive: true });
+    held.finish();
+
+    expect((await save).status).toBe(503);
+    expect(await readdir(root)).not.toContain("a");
+  });
 });
 
 describe("waitUntilIdle", () => {

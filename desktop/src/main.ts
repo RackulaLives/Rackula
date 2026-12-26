@@ -144,13 +144,13 @@ function createWindow(): BrowserWindow {
         ? {
             message: "Some changes are not saved to the current folder yet.",
             detail:
-              "If you change folders now, Rackula sets them aside and restores them when you switch back to this folder. Recently added images may be lost.",
+              "If you change folders now, Rackula sets them aside and restores them when you switch back to this folder. Images you just added or replaced may be lost.",
             buttons: ["Stay", "Change anyway"],
           }
         : {
             message: "Some changes are not saved to the data folder yet.",
             detail:
-              "If you leave now, Rackula will try to restore them next time it opens. Recently added images may be lost.",
+              "If you leave now, Rackula will try to restore them next time it opens. Images you just added or replaced may be lost.",
             buttons: ["Stay", "Leave anyway"],
           }),
       defaultId: 0,
