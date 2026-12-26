@@ -131,7 +131,9 @@ export async function writeFileAtomic(
   options: AtomicWriteOptions = {},
 ): Promise<Date> {
   const tempName = `${basename(path)}.${randomUUID().slice(0, 8)}.tmp`;
-  const tempPath = join(options.tempDir ?? dirname(path), tempName);
+  const targetDir = dirname(path);
+  const tempDir = options.tempDir ?? targetDir;
+  const tempPath = join(tempDir, tempName);
 
   activeTempFiles.add(tempName);
   try {
@@ -153,7 +155,8 @@ export async function writeFileAtomic(
       await handle.close();
     }
     await replaceFile(tempPath, path);
-    await syncDirectory(dirname(path));
+    await syncDirectory(targetDir);
+    if (tempDir !== targetDir) await syncDirectory(tempDir);
     return mtime;
   } catch (error) {
     await rm(tempPath, { force: true }).catch(() => {});

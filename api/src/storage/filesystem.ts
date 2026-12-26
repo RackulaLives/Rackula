@@ -679,6 +679,7 @@ async function migrateLegacyLayout(
   try {
     // Create new folder
     await mkdir(folderPath, { recursive: true });
+    await removeStaleTempFiles(folderPath);
 
     // Write YAML to new location
     const yamlPath = join(folderPath, yamlFilename);

@@ -203,6 +203,20 @@ describe("temp files left by a crash", () => {
     expect(await readdir(folder)).toEqual(["lab.rackula.yaml"]);
   });
 
+  it("are removed when a legacy migration is retried", async () => {
+    await writeFile(join(testDir, "legacy.yaml"), layoutYaml("Lab", "o"));
+    const folder = join(testDir, `Lab-${UUID}`);
+    await mkdir(folder);
+    await writeFile(join(folder, LEFTOVER), "version: ");
+
+    await saveLayout(
+      `${layoutYaml("Lab", "n")}metadata:\n  id: ${UUID}\n  name: Lab\n  schema_version: "1.0"\n`,
+      "legacy",
+    );
+
+    expect(await readdir(folder)).toEqual(["lab.rackula.yaml"]);
+  });
+
   it("are removed by the next image save for the same device", async () => {
     await saveLayout(layoutYaml("Lab", "o"), UUID);
     const deviceDir = join(await layoutFolder(), "assets", "server");
