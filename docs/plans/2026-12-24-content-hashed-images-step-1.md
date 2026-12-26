@@ -22,11 +22,11 @@
 
 ## Changes made while building
 
-Step 1 is built. Do not follow Tasks 2 and 4 as written: the PRs replaced parts of them, as listed here. The tasks are kept as the record of the original plan.
+Step 1 is built. Do not follow Tasks 2, 4 and 5 as written: the PRs replaced parts of them, as listed here. The tasks are kept as the record of the original plan.
 
 - Task 2: `saveLayoutToServer` reports the stored version through an `onCommitted` callback before it writes any image, instead of on the error. Waiting for the images left overlapping saves with an older base. The base lives in memory until the save finishes, never moves backwards, and is not changed by a save that started before the layout was reopened.
 - Task 4: nginx also needed `proxy_request_buffering off`. With only the size limit, a 5MB image filled the 5MB `/tmp`. The check is a script that CI runs on the built image, not a manual run. The upstream connection is also kept open, so an older nginx does not lose an early refusal.
-- Task 5: repeating the `PUT` stores nothing new, so a retry cannot push out an older snapshot.
+- Task 5: the app still uploads snapshots with `POST`. nginx adds the write token to a `POST` only when it carries YAML, which another site cannot send without a preflight. The `PUT` route was built and removed: a repeatable `PUT` needed duplicate handling that kept causing new problems, and this needs no API or app change.
 
 ## Review Focus
 
@@ -315,6 +315,8 @@ Then stop the stack: `docker compose -p rackula-step1 --profile persist down`. R
 - [ ] **Step 5: Commit** as `fix: allow 5MB image uploads through the bundled nginx`
 
 ### Task 5: Upload losing copies as snapshots with PUT
+
+> Replaced. Fixed in nginx instead. See "Changes made while building".
 
 When a write token is set, nginx adds it only to `PUT` and `DELETE`, so the snapshot `POST` gets 401. Do not add `POST` to the nginx rule. The API skips its cross-site check for requests carrying the token (`api/src/security/origin-policy.ts`), and another site can send a simple `POST` without a preflight, so that would let it push snapshots.
 

@@ -54,7 +54,7 @@ Server-mode layout files gain a top-level marker and use fingerprints in the exi
 image_refs: true
 images:
   server-1u:
-    front: sha256:9f2c... # 64 lowercase hex characters, sometimes with a -N suffix
+    front: sha256:9f2c... # 64 lowercase hex characters
 ```
 
 - A layout with `image_refs: true` is called converted. Its `images` section is the complete list, and it never falls back to old image files, even when the list is empty.
@@ -67,13 +67,13 @@ images:
 Image bytes are stored once per layout and never modified:
 
 - Filesystem: `{layout folder}/images/{hash}.{ext}`
-- R2: `layouts/{uuid}/images/{hash}` or `{hash}-{n}` (see "Cleanup"), with the content type in the object's HTTP metadata
+- R2: `layouts/{uuid}/images/{hash}`, with the content type in the object's HTTP metadata
 
 `deleteLayout` already removes the whole layout subtree on both backends, so it covers the new location.
 
 ## Server API
 
-The new image routes sit under `/assets` and write with `PUT` for two reasons found in the code: `/layouts/*` has a 1MB body limit while `/assets/*` has 5MB (`api/src/app.ts`), and the bundled nginx adds the write token only to `PUT` and `DELETE` (`deploy/nginx.conf.template`).
+The new image routes sit under `/assets` and write with `PUT` for two reasons found in the code: `/layouts/*` has a 1MB body limit while `/assets/*` has 5MB (`api/src/app.ts`), and the bundled nginx adds the write token to every `PUT` and `DELETE` (`deploy/nginx.conf.template`).
 
 nginx has no `client_max_body_size`, so its 1MB default rejects larger images before they reach the API. The bundled nginx configs must allow 5MB on the asset routes.
 
@@ -89,7 +89,7 @@ nginx has no `client_max_body_size`, so its 1MB default rejects larger images be
 
 ### Read an image
 
-`GET /assets/:layoutId/images/:hash`. Returns the bytes with `Cache-Control: private, no-cache` and the hash as the `ETag`. The browser checks with the server before reusing its copy, so an image is not sent again, and someone who has logged out cannot read it from the cache. The hash must be exactly 64 lowercase hex characters, with an optional `-` and number. The route must be registered so that the existing `/:layoutId/:deviceSlug/:face` route does not capture it.
+`GET /assets/:layoutId/images/:hash`. Returns the bytes with `Cache-Control: private, no-cache` and the hash as the `ETag`. The browser checks with the server before reusing its copy, so an image is not sent again, and someone who has logged out cannot read it from the cache. The hash must be exactly 64 lowercase hex characters. The route must be registered so that the existing `/:layoutId/:deviceSlug/:face` route does not capture it.
 
 ### Import old images
 
@@ -121,7 +121,7 @@ A request that has the new header but no `X-Rackula-Updated-At` over an existing
 
 `/layouts/:uuid/snapshots` accepts the marker and fingerprints, including ones the server no longer has. Restoring such a snapshot warns about those images.
 
-The client sends this upload with `PUT`. Today it uses `POST`, which nginx does not add the write token to, so it fails when a token is set. Adding the token to `POST` in nginx would be unsafe: the API skips its cross-site check for requests that carry the token, and another site can send a simple `POST` without a preflight. `POST` stays for older clients.
+Today this upload fails when a write token is set, because nginx adds the token only to `PUT` and `DELETE`. nginx adds it to this `POST` too, but only when the body is YAML. The API skips its cross-site check for requests that carry the token, and another site can send a form or plain-text `POST` without a preflight, but not a YAML one.
 
 ### Locking and crash safety
 
@@ -133,7 +133,7 @@ Filesystem:
 R2:
 
 - Each attempt of the existing conditional-write loop re-runs steps 1 to 3 against the object it read.
-- No check is needed after the write. Cleanup forces a save in progress to check again (see "Cleanup").
+- No check is needed after the write, because images are never deleted while the layout exists (see "Cleanup").
 
 ### Old image routes
 
@@ -212,7 +212,7 @@ Export All downloads each layout's images the same way. If any cannot be read, i
 
 ## Cleanup
 
-Runs on the server after a successful save when the image list changed, a snapshot was pruned, or an unused image is due for deletion. It never fails the save; errors are logged.
+Runs in the filesystem driver after a successful save when the image list changed, a snapshot was pruned, or an unused image is due for deletion. It never fails the save; errors are logged.
 
 An image is unused when no retained version names it: the current layout, any of the 5 snapshots, or the pre-carrier backup. The server records when it first saw an image unused, and deletes it once it has been unused for 24 hours and was not uploaded again in that time. An image that is named again is taken off the record.
 
@@ -222,19 +222,11 @@ If any retained version cannot be read or parsed, cleanup deletes nothing.
 
 Old image files are deleted when the layout is converted and every retained snapshot and backup is too. A layout with a pre-carrier backup from before conversion keeps its old files indefinitely.
 
-To bound storage, a layout keeps at most `RACKULA_MAX_ASSETS_PER_LAYOUT` unused images. Past that, the oldest unused ones do not wait the 24 hours: the filesystem deletes them at once, and R2 marks them for deletion at once and deletes them at least an hour later, as below. A layout on R2 can therefore be over the cap for a while. The cap never refuses an upload, so it cannot block a save. It does not apply when the limit is 0.
+To bound storage, a layout keeps at most `RACKULA_MAX_ASSETS_PER_LAYOUT` unused images. Past that, the oldest unused ones do not wait the 24 hours: they are deleted at once. The cap never refuses an upload, so it cannot block a save. It does not apply when the limit is 0.
 
 The filesystem driver runs cleanup inside the layout lock, so no save can overlap it.
 
-R2 has no lock and no conditional delete. There, cleanup makes every save in progress check its images again before it can finish:
-
-1. Mark the image for deletion in the unused-image record, using a conditional write. This happens after 24 hours unused, or as soon as the layout is over the cap. From then on its reference counts as missing: a save that names it gets 422. Uploading the same bytes again stores a new copy under a new reference, `sha256:<hash>-2`, then `-3` and so on, created only if that key is free.
-2. Rewrite the layout file with the same layout and the same `updatedAt`, changing only a comment on its last line, on the condition that it has not changed since it was read. Any save that checked its images before step 1 now fails its own conditional write, reads the layout again and repeats the check. If step 2 fails because a save got in first, go back and look at the new layout.
-3. At least an hour later, read every retained version again. If one names the image, remove the mark. Otherwise delete the image.
-
-After step 2, no layout can come to name the marked image, however long a save or the delete takes. The comment is what makes this work: an R2 object's `etag` follows its content, so changing only the metadata would not stop a save in progress.
-
-The hour covers snapshots, which are not written conditionally. A save in progress can still store the version it replaced as a snapshot, and that version may name the image. If that takes more than an hour, restoring the snapshot warns that the image is missing. A snapshot upload that names a marked image is stored, and restoring it warns in the same way.
+R2 does not run cleanup. Images there are removed only when their layout is deleted, and so are the old image files. R2 has no lock and no conditional delete, so deleting an image safely while saves are in progress needs a protocol of its own, and the only R2 deployment is the project's dev instance, which holds little data. Keeping unused images costs storage and nothing else. If R2 becomes a supported way to run Rackula, cleanup for it gets its own design.
 
 ## How the open findings are covered
 
@@ -256,7 +248,7 @@ Each step is its own PR and leaves main releasable, since every push to main dep
    - `reconcileServerAssets` uploads over the existing image without deleting it first. The quota check already allows a replacement at the limit.
    - Restoring a snapshot backs up the current version, by sending a base that cannot match.
    - The client adopts the saved version as its base even when an image upload then fails. Today each retry looks like a conflict and can use up a snapshot.
-   - The bundled nginx allows 5MB images, and snapshot uploads use `PUT`.
+   - The bundled nginx allows 5MB images, and adds the write token to snapshot uploads.
 2. Server storage. The new routes, save checks, locking, cleanup and `imageRefs`, on both drivers. Nothing uses them yet, and the version guard has no effect until a layout is converted.
 3. App. References, saving, retrying, working copy, import, snapshot restore, export and the mismatch messages. The old image write routes return 410 for converted layouts.
 4. Remove the old writes. The old image write routes return 410 for every layout, and the client code for them is deleted.
@@ -282,11 +274,8 @@ Shared storage contract (`api/src/storage/storage-contract.ts`), run on both dri
 - Import returns every old image, changes nothing else, and fails as a whole if one file cannot be read.
 - Import returns an image that an old tab has deleted but not uploaded again, and not one the user removed, whether the device stayed or left.
 - An over-limit layout can convert and save, but cannot add an image.
-- Cleanup keeps images named by the current layout, a snapshot or the backup, and images unused for less than 24 hours.
-- Cleanup deletes nothing when a retained version cannot be parsed.
-- R2 only: a save that checked its images before one was marked checks again and is refused, and uploading the same bytes after the mark returns a different reference.
-- R2 only: an image that a retained version still names after it was marked is not deleted.
-- R2 only: the cleanup rewrite keeps `updatedAt`, so the next save is not treated as a conflict.
+- Filesystem only: cleanup keeps images named by the current layout, a snapshot or the backup, and images unused for less than 24 hours.
+- Filesystem only: cleanup deletes nothing when a retained version cannot be parsed.
 - Two saves changing the same image leave a layout that names the winner's image, and a snapshot that names the loser's.
 - Filesystem only: an upload during a rename leaves one folder, and a crash between writing the new file and removing the old one loads the new version.
 
