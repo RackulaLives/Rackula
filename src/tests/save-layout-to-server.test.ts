@@ -122,10 +122,7 @@ function makeRoutedFetch(opts?: {
         }),
         {
           status: 200,
-          headers: {
-            "Content-Type": "application/json",
-            "X-Rackula-Updated-At": "2026-06-20T00:00:00.000Z",
-          },
+          headers: { "Content-Type": "application/json" },
         },
       );
     },
@@ -435,21 +432,57 @@ describe("saveLayoutToServer asset reconcile (server mode)", () => {
     expect(frontPut).toBeDefined();
   });
 
-  it("reports the saved version when an image upload fails", async () => {
-    const { fetchMock } = makeRoutedFetch({ failAssetPut: true });
+  it("reports the saved version before it writes any image", async () => {
+    const { fetchMock, calls } = makeRoutedFetch({ failAssetPut: true });
     vi.stubGlobal("fetch", fetchMock);
+    let assetCallsAtCommit: number | null = null;
+    const onCommitted = vi.fn(() => {
+      assetCallsAtCommit = calls.filter((c) =>
+        c.url.includes("/assets/"),
+      ).length;
+    });
 
-    const save = saveLayoutToServer(
+    await expect(
+      saveLayoutToServer(
+        createTestLayout({ metadata: { id: SERVER_UUID } }),
+        imageMap([[PLACEMENT_KEY, userFace()]]),
+        null,
+        onCommitted,
+      ),
+    ).rejects.toThrow("boom");
+
+    expect(onCommitted).toHaveBeenCalledWith("2026-06-20T00:00:00.000Z");
+    expect(assetCallsAtCommit).toBe(0);
+  });
+
+  // The layout request's 10s timeout also covers reading its response. Reading
+  // it after the images made every slow save fail (#3765).
+  it("saves when the images take longer than the layout request's timeout", async () => {
+    let imagesStarted = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) => {
+        if (url.toString().includes("/assets/")) {
+          imagesStarted = true;
+          return new Response(JSON.stringify({ assets: [] }), { status: 200 });
+        }
+        const response = new Response(null, { status: 200 });
+        response.json = async () => {
+          if (imagesStarted)
+            throw new DOMException("timed out", "TimeoutError");
+          return { id: SERVER_UUID, updatedAt: "2026-06-20T00:00:00.000Z" };
+        };
+        return response;
+      }),
+    );
+
+    const result = await saveLayoutToServer(
       createTestLayout({ metadata: { id: SERVER_UUID } }),
       imageMap([[PLACEMENT_KEY, userFace()]]),
       null,
     );
 
-    await expect(save).rejects.toMatchObject({
-      name: "PersistenceError",
-      statusCode: 500,
-      committedUpdatedAt: "2026-06-20T00:00:00.000Z",
-    });
+    expect(result.updatedAt).toBe("2026-06-20T00:00:00.000Z");
   });
 
   it("never deletes an image it is replacing, even when the upload fails", async () => {

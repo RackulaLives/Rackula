@@ -209,11 +209,6 @@ export class PersistenceError extends Error {
   constructor(
     message: string,
     public readonly statusCode?: number,
-    /**
-     * Set only when the layout itself was saved and a later step (an image
-     * write) failed: the updatedAt of the copy now on the server.
-     */
-    public readonly committedUpdatedAt?: string,
   ) {
     super(message);
     this.name = "PersistenceError";
@@ -570,12 +565,15 @@ async function reconcileServerAssets(
  * Save a layout (create or update)
  * Uses the UUID from layout metadata for routing
  * @param layout - The layout to save (must have metadata.id for existing layouts)
+ * @param onCommitted - Called with the stored copy's updatedAt once the layout
+ *   itself is saved, before any image is written. An image can still fail after.
  * @returns The saved layout UUID
  */
 export async function saveLayoutToServer(
   layout: Layout,
   userImages: ImageStoreMap,
   lastKnownUpdatedAt: string | null = null,
+  onCommitted?: (updatedAt: string) => void,
 ): Promise<SaveLayoutResult> {
   log("saveLayoutToServer: name=%s", layout.name);
 
@@ -699,35 +697,34 @@ export async function saveLayoutToServer(
     clearPreCarrierMigrationPending(uuid);
   }
 
+  // Read the response before the images: the request's timeout also covers its
+  // body, so reading it after a slow upload would fail a save that worked. The
+  // caller takes the stored copy as its base now, whatever happens to the
+  // images, so an overlapping save or a retry is not mistaken for a conflict
+  // (#3765).
+  let saved: SaveLayoutResult | null = null;
+  try {
+    saved = SaveLayoutResponseSchema.parse(await response.json());
+    log(
+      "saveLayoutToServer: saved uuid=%s updatedAt=%s",
+      saved.id,
+      saved.updatedAt,
+    );
+  } catch (error) {
+    log("saveLayoutToServer: invalid save response %O", error);
+  }
+  if (saved) onCommitted?.(saved.updatedAt);
+
   // Reconcile assets to disk AFTER the YAML PUT (which created the layout
   // folder the asset writes need). This runs before the function returns its
   // success, so any failed PUT/DELETE throws and the caller never reaches a
   // clean save state: the layout stays dirty and the next autosave retries.
   if (isServerMode) {
-    try {
-      await reconcileServerAssets(uuid, diskFaces, referencedDiskFaces(layout));
-    } catch (error) {
-      // The layout is on the server even though this save failed. Report its
-      // updatedAt so the retry is not mistaken for a conflict (#3765).
-      const committedUpdatedAt =
-        response.headers.get("X-Rackula-Updated-At") ?? undefined;
-      throw new PersistenceError(
-        error instanceof Error ? error.message : "Failed to save images",
-        error instanceof PersistenceError ? error.statusCode : undefined,
-        committedUpdatedAt,
-      );
-    }
+    await reconcileServerAssets(uuid, diskFaces, referencedDiskFaces(layout));
   }
 
-  try {
-    const raw: unknown = await response.json();
-    const { id, updatedAt } = SaveLayoutResponseSchema.parse(raw);
-    log("saveLayoutToServer: saved uuid=%s updatedAt=%s", id, updatedAt);
-    return { id, updatedAt };
-  } catch (error) {
-    log("saveLayoutToServer: invalid save response %O", error);
-    throw new PersistenceError("Invalid response from API server");
-  }
+  if (!saved) throw new PersistenceError("Invalid response from API server");
+  return saved;
 }
 
 /**

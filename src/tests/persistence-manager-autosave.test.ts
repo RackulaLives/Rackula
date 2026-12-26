@@ -322,7 +322,6 @@ describe("server-mode save stays dirty when an asset write fails (#1426)", () =>
         }
         return new Response(JSON.stringify({ id: UUID, updatedAt: SAVED_AT }), {
           status: 200,
-          headers: { "X-Rackula-Updated-At": SAVED_AT },
         });
       }),
     );
@@ -340,6 +339,56 @@ describe("server-mode save stays dirty when an asset write fails (#1426)", () =>
     expect(getServerBaseUpdatedAt()).toBe(SAVED_AT);
     expect(loadSessionWithTimestamp()?.serverUpdatedAt).toBe(SAVED_AT);
     expect(getLayoutStore().isDirty).toBe(true);
+  });
+
+  it("gives an overlapping save the saved version as its base", async () => {
+    openLayoutWithImage();
+    const bases: Array<string | null> = [];
+    let releaseUpload = (): void => {};
+    const uploadHeld = new Promise<void>((resolve) => {
+      releaseUpload = resolve;
+    });
+    let uploadStarted = (): void => {};
+    const uploading = new Promise<void>((resolve) => {
+      uploadStarted = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        if ((init?.method ?? "GET") === "GET") {
+          return new Response(JSON.stringify({ assets: [] }), { status: 200 });
+        }
+        if (url.toString().includes("/assets/")) {
+          uploadStarted();
+          await uploadHeld;
+          return new Response("{}", { status: 200 });
+        }
+        bases.push(new Headers(init?.headers).get("X-Rackula-Updated-At"));
+        const updatedAt = `2026-06-14T1${bases.length}:00:00.000Z`;
+        return new Response(JSON.stringify({ id: UUID, updatedAt }), {
+          status: 200,
+        });
+      }),
+    );
+
+    const first = handleSaveToServer();
+    await uploading;
+    const second = handleSaveToServer();
+    releaseUpload();
+    await Promise.all([first, second]);
+
+    expect(bases).toEqual(["none", "2026-06-14T11:00:00.000Z"]);
+    // The first save settling must not move the base back to its own version.
+    expect(getServerBaseUpdatedAt()).toBe("2026-06-14T12:00:00.000Z");
+  });
+
+  it("does not move the base backwards when an older save settles last", () => {
+    openLayoutWithImage();
+    setServerBaseUpdatedAt("2026-06-14T12:00:00.000Z");
+
+    finalizeSuccessfulSave(false, "2026-06-14T11:00:00.000Z");
+
+    expect(getServerBaseUpdatedAt()).toBe("2026-06-14T12:00:00.000Z");
   });
 
   it("does not restore a base that was cleared before the upload failed", async () => {

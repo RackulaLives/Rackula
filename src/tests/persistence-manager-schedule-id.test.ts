@@ -4,7 +4,10 @@ import { tick } from "svelte";
 import TestPersistenceAutosave from "./helpers/TestPersistenceAutosave.svelte";
 import { resetPersistenceManager } from "$lib/storage/manager.svelte";
 import { saveLayoutToServer, type SaveLayoutResult } from "$lib/storage/api";
-import { setServerBaseUpdatedAt } from "$lib/storage/server-base";
+import {
+  getServerBaseUpdatedAt,
+  setServerBaseUpdatedAt,
+} from "$lib/storage/server-base";
 import { getLayoutStore, resetLayoutStore } from "$lib/stores/layout.svelte";
 import { resetToastStore } from "$lib/stores/toast.svelte";
 import { resetImageStore } from "$lib/stores/images.svelte";
@@ -84,6 +87,30 @@ describe("auto-save effect survives an availability flip mid-flight (#2936)", ()
     // The in-flight save now resolves successfully.
     resolveSave?.({ id: UUID, updatedAt: "2026-06-20T00:00:00.000Z" });
     await vi.waitFor(() => expect(layoutStore.isDirty).toBe(false));
+
+    view.unmount();
+  });
+
+  // Autosave is the path that retries on its own, so it must take the saved
+  // version as its base even while images are still uploading (#3765).
+  it("adopts the saved version as soon as the layout is stored", async () => {
+    const layoutStore = getLayoutStore();
+    layoutStore.loadLayout(createTestLayout({ metadata: { id: UUID } }));
+    layoutStore.markStarted();
+    layoutStore.markDirty();
+    vi.mocked(saveLayoutToServer).mockImplementation(
+      (_layout, _images, _base, onCommitted) => {
+        onCommitted?.("2026-06-20T00:00:00.000Z");
+        return new Promise<SaveLayoutResult>(() => {});
+      },
+    );
+
+    const view = render(TestPersistenceAutosave);
+    await tick();
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(getServerBaseUpdatedAt()).toBe("2026-06-20T00:00:00.000Z");
+    expect(layoutStore.isDirty).toBe(true);
 
     view.unmount();
   });

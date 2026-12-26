@@ -342,7 +342,7 @@ export function finalizeSuccessfulSave(
     cancelSessionSave();
   }
   if (newUpdatedAt && !wasBaseCleared(completed)) {
-    setServerBaseUpdatedAt(newUpdatedAt);
+    advanceServerBase(newUpdatedAt);
   }
   if (clearDirtyState || newUpdatedAt) {
     saveSession(
@@ -357,29 +357,38 @@ export function finalizeSuccessfulSave(
 }
 
 /**
- * After a save that stored the layout but failed on an image, take the stored
- * copy's updatedAt as the server base. Keeping the older base would make every
- * retry look like a conflict, and each one would use up a server snapshot
- * (#3765). The layout stays dirty. Does nothing for any other error, or when
- * the working copy this save belonged to is no longer the open one.
+ * Take a copy this tab just stored as the server base. Never moves the base
+ * backwards: saves can overlap, and an older one may settle last.
+ */
+function advanceServerBase(updatedAt: string): void {
+  const current = getServerBaseUpdatedAt();
+  if (current !== null && Date.parse(current) > Date.parse(updatedAt)) return;
+  setServerBaseUpdatedAt(updatedAt);
+}
+
+/**
+ * Record that a save's layout is on the server, before its images are written
+ * (#3765). Waiting for the images would leave an overlapping save, or a retry
+ * after a failed image, with an older base. The server would read that as a
+ * conflict and use up one of its few snapshots. The layout stays dirty. Does
+ * nothing when the working copy this save belonged to is no longer open.
  */
 function adoptCommittedBase(
-  error: unknown,
+  updatedAt: string,
   completed: CompletedSaveContext,
 ): void {
-  if (!(error instanceof PersistenceError) || !error.committedUpdatedAt) return;
   if (completed.abandonGeneration !== _abandonGeneration) return;
   if (wasBaseCleared(completed)) return;
   const layoutStore = getLayoutStore();
   if (completed.layout.metadata?.id !== layoutStore.layout.metadata?.id) return;
-  setServerBaseUpdatedAt(error.committedUpdatedAt);
+  advanceServerBase(updatedAt);
   saveSession(
     layoutStore.layout,
     {
       changesSinceExport: layoutStore.changesSinceExport,
       hasEverExported: layoutStore.hasEverExported,
     },
-    error.committedUpdatedAt,
+    getServerBaseUpdatedAt(),
   );
 }
 
@@ -493,7 +502,6 @@ export function handlePersistenceError(
 export async function handleSaveToServer(isManual = false): Promise<boolean> {
   const layoutStore = getLayoutStore();
   const toastStore = getToastStore();
-  let completed: CompletedSaveContext | null = null;
   try {
     const scheduleId = ++_serverSaveScheduleId;
     const abandonGeneration = _abandonGeneration;
@@ -504,14 +512,19 @@ export async function handleSaveToServer(isManual = false): Promise<boolean> {
       _serverSavePending = false;
     }
     const snapshot = structuredClone($state.snapshot(layoutStore.layout));
-    completed = {
+    const completed: CompletedSaveContext = {
       layout: snapshot,
       abandonGeneration,
       baseGeneration: getServerBaseGeneration(),
     };
     const imagesSnapshot = getImageStore().getUserImages();
     const result = await trackInFlightSave(
-      saveLayoutToServer(snapshot, imagesSnapshot, getServerBaseUpdatedAt()),
+      saveLayoutToServer(
+        snapshot,
+        imagesSnapshot,
+        getServerBaseUpdatedAt(),
+        (updatedAt) => adoptCommittedBase(updatedAt, completed),
+      ),
     );
     finalizeSuccessfulSave(
       scheduleId === _serverSaveScheduleId,
@@ -524,7 +537,6 @@ export async function handleSaveToServer(isManual = false): Promise<boolean> {
     return true;
   } catch (e) {
     persistenceDebug.api("Manual save failed: %O", e);
-    if (completed) adoptCommittedBase(e, completed);
     handlePersistenceError(e, true, () => handleSaveToServer(isManual));
     return false;
   }
@@ -922,6 +934,7 @@ export function initPersistenceEffects(): void {
             snapshot,
             imagesSnapshot,
             getServerBaseUpdatedAt(),
+            (updatedAt) => adoptCommittedBase(updatedAt, completed),
           ),
         );
         // Only clear dirty/session state if no newer save was scheduled while
@@ -933,7 +946,6 @@ export function initPersistenceEffects(): void {
         );
       } catch (e) {
         persistenceDebug.api("Auto-save failed: %O", e);
-        adoptCommittedBase(e, completed);
         handlePersistenceError(e);
       }
     }, 2000);
