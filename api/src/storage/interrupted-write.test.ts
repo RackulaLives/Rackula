@@ -308,13 +308,14 @@ describe.skipIf(process.platform === "win32")("directory flush", () => {
   it("does not overwrite the layout when its snapshot cannot be flushed", async () => {
     await saveLayout(layoutYaml("Lab", "o"), UUID);
 
-    await withDirectorySync(failWith("EIO"), async () => {
-      await expect(
-        saveLayout(layoutYaml("Lab", "n"), UUID, STALE_ECHO),
-      ).rejects.toThrow("EIO");
-    });
-
-    expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "o"));
+    for (const code of ["EIO", "EACCES", "EPERM"]) {
+      await withDirectorySync(failWith(code), async () => {
+        await expect(
+          saveLayout(layoutYaml("Lab", "n"), UUID, STALE_ECHO),
+        ).rejects.toThrow(code);
+      });
+      expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "o"));
+    }
   });
 
   it("still saves where directories cannot be flushed", async () => {

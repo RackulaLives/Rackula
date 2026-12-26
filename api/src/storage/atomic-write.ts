@@ -57,7 +57,6 @@ export async function replaceFile(from: string, to: string): Promise<void> {
  * was just renamed or deleted has nothing left to flush.
  */
 const DIRECTORY_SYNC_UNSUPPORTED_CODES = new Set([
-  "EACCES",
   "EBADF",
   "EINVAL",
   "EISDIR",
@@ -65,7 +64,6 @@ const DIRECTORY_SYNC_UNSUPPORTED_CODES = new Set([
   "ENOSYS",
   "ENOTSUP",
   "EOPNOTSUPP",
-  "EPERM",
 ]);
 
 /**
