@@ -11,7 +11,10 @@ import {
   getServerBaseUpdatedAt,
   setServerBaseUpdatedAt,
 } from "$lib/storage/server-base";
-import { loadSessionWithTimestamp } from "$lib/storage/working-copy";
+import {
+  loadSessionWithTimestamp,
+  saveSession,
+} from "$lib/storage/working-copy";
 import { getLayoutStore, resetLayoutStore } from "$lib/stores/layout.svelte";
 import { getToastStore, resetToastStore } from "$lib/stores/toast.svelte";
 import { getImageStore, resetImageStore } from "$lib/stores/images.svelte";
@@ -337,8 +340,23 @@ describe("server-mode save stays dirty when an asset write fails (#1426)", () =>
     expect(await handleSaveToServer()).toBe(false);
 
     expect(getServerBaseUpdatedAt()).toBe(SAVED_AT);
-    expect(loadSessionWithTimestamp()?.serverUpdatedAt).toBe(SAVED_AT);
     expect(getLayoutStore().isDirty).toBe(true);
+  });
+
+  // All tabs share one stored working copy. Until a save finishes, the copy in
+  // the slot may be another tab's only record of its edits (#3765).
+  it("leaves the stored working copy alone when an image upload fails", async () => {
+    openLayoutWithImage();
+    const otherTab = createTestLayout({
+      name: "Other tab",
+      metadata: { id: UUID },
+    });
+    stubFailingUpload();
+    saveSession(otherTab, { changesSinceExport: 1, hasEverExported: false });
+
+    expect(await handleSaveToServer()).toBe(false);
+
+    expect(loadSessionWithTimestamp()?.layout.name).toBe("Other tab");
   });
 
   it("gives an overlapping save the saved version as its base", async () => {

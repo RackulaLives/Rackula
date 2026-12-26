@@ -372,6 +372,9 @@ function advanceServerBase(updatedAt: string): void {
  * after a failed image, with an older base. The server would read that as a
  * conflict and use up one of its few snapshots. The layout stays dirty. Does
  * nothing when the working copy this save belonged to is no longer open.
+ *
+ * Memory only. The stored working copy is one slot shared by every tab, and
+ * until this save finishes it may be another tab's only record of its edits.
  */
 function adoptCommittedBase(
   updatedAt: string,
@@ -379,17 +382,9 @@ function adoptCommittedBase(
 ): void {
   if (completed.abandonGeneration !== _abandonGeneration) return;
   if (wasBaseCleared(completed)) return;
-  const layoutStore = getLayoutStore();
-  if (completed.layout.metadata?.id !== layoutStore.layout.metadata?.id) return;
+  const openLayoutId = getLayoutStore().layout.metadata?.id;
+  if (completed.layout.metadata?.id !== openLayoutId) return;
   advanceServerBase(updatedAt);
-  saveSession(
-    layoutStore.layout,
-    {
-      changesSinceExport: layoutStore.changesSinceExport,
-      hasEverExported: layoutStore.hasEverExported,
-    },
-    getServerBaseUpdatedAt(),
-  );
 }
 
 function handleSaveFailure(
