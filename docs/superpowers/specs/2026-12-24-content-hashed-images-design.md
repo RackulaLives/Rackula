@@ -98,7 +98,7 @@ nginx has no `client_max_body_size`, so its 1MB default rejects larger images be
 - It does not change the layout or the old files, and can be repeated safely.
 - It succeeds completely or fails. If any old file cannot be read, it returns an error and the client does not convert.
 - It takes the content type from the stored extension, which was set from the sniffed bytes at upload.
-- It includes an image that an old tab has just deleted and not yet uploaded again, as long as the layout still has that device or type. Tabs from before step 1 of the rollout delete each image before uploading it. From step 2, the old `DELETE` route sets the file aside instead of removing it, and the old listing and read routes ignore it. A file set aside is removed with the other old image files.
+- It includes an image that an old tab has just deleted and not yet uploaded again, as long as the layout still refers to it: the placed device still has that `front_image` or `rear_image`, or the device type is still in the layout. Removing an image from a placed device clears that field, so a removed image is not brought back. Tabs from before step 1 of the rollout delete each image before uploading it. From step 2, the old `DELETE` route sets the file aside instead of removing it, and the old listing and read routes ignore it. A file set aside is removed with the other old image files.
 
 Doing this on the server means conversion does not depend on the browser downloading and re-uploading each image, does not use up the write rate limit (30 per minute by default), and cannot run with images still loading.
 
@@ -222,11 +222,11 @@ If any retained version cannot be read or parsed, cleanup deletes nothing.
 
 Old image files are deleted when the layout is converted and every retained snapshot and backup is too. A layout with a pre-carrier backup from before conversion keeps its old files indefinitely.
 
-To bound storage, a layout keeps at most `RACKULA_MAX_ASSETS_PER_LAYOUT` unused images. Past that, the oldest unused ones are deleted without waiting. This never refuses an upload, so it cannot block a save. It does not apply when the limit is 0.
+To bound storage, a layout keeps at most `RACKULA_MAX_ASSETS_PER_LAYOUT` unused images. Past that, the oldest unused ones do not wait the 24 hours: the filesystem deletes them at once, and R2 marks them for deletion at once and deletes them at least an hour later, as below. A layout on R2 can therefore be over the cap for a while. The cap never refuses an upload, so it cannot block a save. It does not apply when the limit is 0.
 
 The filesystem driver runs cleanup inside the layout lock, so no save can overlap it. R2 has no lock and no conditional delete, so there deletion takes two stages:
 
-1. After 24 hours unused, the image is marked for deletion in the unused-image record, using a conditional write. From then on, a save that names it is answered as if it were missing, and uploading it again stores it and removes the mark.
+1. After 24 hours unused, or as soon as the layout is over the cap, the image is marked for deletion in the unused-image record, using a conditional write. From then on, a save that names it is answered as if it were missing, and uploading it again stores it and removes the mark.
 2. At least an hour later, longer than any request can run, a later cleanup checks again that the mark is still there and that no retained version names the image, and deletes it.
 
 A save that checked the image before the mark was set has finished by the second stage, so the second check sees it. What remains is an upload of the same image that lands between the second check and the delete. The re-check after the layout write catches that when the delete has finished, and the client uploads the image again. The rest is accepted: it needs a delete that is still running after a whole upload and save, for an image nobody has used for a day.
@@ -275,7 +275,7 @@ Shared storage contract (`api/src/storage/storage-contract.ts`), run on both dri
 - A save without the header, or without the marker, over a converted layout is refused and the stored layout is unchanged.
 - A save with the new header and no base snapshots the stored copy.
 - Import returns every old image, changes nothing else, and fails as a whole if one file cannot be read.
-- Import returns an image that an old tab has deleted but not uploaded again, and not one whose device or type has left the layout.
+- Import returns an image that an old tab has deleted but not uploaded again, and not one the user removed, whether the device stayed or left.
 - An over-limit layout can convert and save, but cannot add an image.
 - Cleanup keeps images named by the current layout, a snapshot or the backup, and images unused for less than 24 hours.
 - Cleanup deletes nothing when a retained version cannot be parsed.
