@@ -28,6 +28,7 @@ on:
       - svelte.config.*
       - tsconfig*.json
       - scripts/verify-version-alignment.sh
+      - scripts/smoke-proxy.sh
       - .github/workflows/docker-images.yml
       - .github/workflows/publish-main-images.yml
       # Markdown never reaches a built image.

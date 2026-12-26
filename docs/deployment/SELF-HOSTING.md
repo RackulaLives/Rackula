@@ -387,6 +387,7 @@ http {
         server_name _;
         satisfy all; # Require all access controls to pass (no IP bypass).
         limit_req_status 429;
+        client_max_body_size 5m; # Rackula's image limit. nginx defaults to 1m.
 
         # Unauthenticated endpoint for container liveness checks only.
         location = /healthz {
@@ -438,7 +439,7 @@ http {
         }
 
         # Explicit API allowlist: asset CRUD
-        location ~ ^/api/assets/.+/(front|rear)$ {
+        location ~ ^/api/assets(/.*)?$ {
             auth_basic "Rackula Protected";
             auth_basic_user_file /run/secrets/rackula_htpasswd;
 
@@ -950,7 +951,7 @@ When a quota is exceeded:
 
 Layout quota only applies to new layouts. Updating an existing layout always succeeds.
 
-Two request-body size caps apply alongside these count quotas: each uploaded image is limited to 5MB (override with `MAX_ASSET_SIZE` in bytes), and each layout YAML body is limited to 1MB. Both return HTTP 413 when exceeded. These are distinct from the count quotas above; see [Custom device image storage](#custom-device-image-storage) for how the caps interact.
+Two request-body size caps apply alongside these count quotas: each uploaded image is limited to 5MB (`MAX_ASSET_SIZE`, in bytes, can lower it but not raise it), and each layout YAML body is limited to 1MB. If you run your own reverse proxy in front of Rackula, allow request bodies of 5MB there too. Both return HTTP 413 when exceeded. These are distinct from the count quotas above; see [Custom device image storage](#custom-device-image-storage) for how the caps interact.
 
 ### Logging
 

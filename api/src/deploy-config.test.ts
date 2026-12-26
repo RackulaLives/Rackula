@@ -142,6 +142,33 @@ describe("nginx API proxy query string preservation", () => {
       );
     });
 
+    it("adds the write token to a POST only when it carries YAML", () => {
+      const config = readFileSync(join(deployDir, file), "utf-8");
+      const map =
+        /map "\$request_method:\$http_content_type" \$rackula_is_write_method \{([^}]*)\}/.exec(
+          config,
+        )?.[1];
+      expect(map, "missing write method map").toContain(
+        '"~*^POST:text/yaml(;|$)" 1;',
+      );
+      expect(map).not.toMatch(/POST(?!:text\/yaml)/i);
+    });
+
+    it("allows uploads up to the API's 5MB image limit", () => {
+      expect(block).toContain("client_max_body_size 5m;");
+    });
+
+    // nginx before 1.29.7 asks the API to close each connection. The API then
+    // hangs up when it refuses an upload early, and the client can get "server
+    // unavailable" instead of the refusal.
+    it("keeps the upstream connection open while an upload is refused", () => {
+      expect(block).toContain('proxy_set_header Connection "";');
+    });
+
+    it("streams uploads instead of buffering them in the 5MB /tmp", () => {
+      expect(block).toContain("proxy_request_buffering off;");
+    });
+
     it("carries the query string on the explicit /api/health upstream URI", () => {
       // Exact-match endpoints set an explicit upstream URI, so they must append
       // $is_args$args to forward the query string (the URI-less rule above does
