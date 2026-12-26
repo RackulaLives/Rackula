@@ -22,7 +22,7 @@
     getStorageMode,
     isStorageModeFromOverride,
     clearStorageModeOverride,
-    getServerBaseUpdatedAt,
+    getServerSavedAt,
     getLayoutSavedAt,
   } from "$lib/storage";
   import { maybeSaveAs } from "$lib/utils/app-actions";
@@ -148,7 +148,7 @@
       : null,
   );
   const serverSavedAt = $derived(
-    open && isServerMode ? (durability.status, getServerBaseUpdatedAt()) : null,
+    open && isServerMode ? (durability.status, getServerSavedAt()) : null,
   );
 </script>
 

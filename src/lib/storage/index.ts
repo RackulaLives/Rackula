@@ -58,7 +58,11 @@ export {
   type CompletedSaveContext,
 } from "./manager.svelte";
 export { shouldWarnBeforeUnload, type UnloadRiskState } from "./unload-risk";
-export { getServerBaseUpdatedAt, setServerBaseUpdatedAt } from "./server-base";
+export {
+  getServerBaseUpdatedAt,
+  getServerSavedAt,
+  setServerBaseUpdatedAt,
+} from "./server-base";
 export { uploadSnapshot } from "./api";
 export {
   reconcileSession,

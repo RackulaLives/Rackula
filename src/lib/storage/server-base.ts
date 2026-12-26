@@ -6,6 +6,7 @@
  */
 let serverBaseUpdatedAt: string | null = null;
 let serverBaseGeneration = 0;
+let serverSavedAt: string | null = null;
 
 export function getServerBaseUpdatedAt(): string | null {
   return serverBaseUpdatedAt;
@@ -19,6 +20,16 @@ export function getServerBaseUpdatedAt(): string | null {
 export function setServerBaseUpdatedAt(value: string | null): void {
   serverBaseGeneration++;
   serverBaseUpdatedAt = value;
+  serverSavedAt = value;
+}
+
+/**
+ * When the open copy was last saved in full, images included, or its stored
+ * time when it was opened. For display: the base can be newer while images are
+ * still being written, or after one failed.
+ */
+export function getServerSavedAt(): string | null {
+  return serverSavedAt;
 }
 
 /**
@@ -44,4 +55,16 @@ export function advanceServerBase(
   const current = serverBaseUpdatedAt;
   if (current !== null && Date.parse(current) > Date.parse(updatedAt)) return;
   serverBaseUpdatedAt = updatedAt;
+}
+
+/** {@link advanceServerBase} for a save whose images are stored too. */
+export function completeServerSave(
+  updatedAt: string,
+  generation: number = serverBaseGeneration,
+): void {
+  advanceServerBase(updatedAt, generation);
+  if (generation !== serverBaseGeneration) return;
+  if (serverSavedAt && Date.parse(serverSavedAt) > Date.parse(updatedAt))
+    return;
+  serverSavedAt = updatedAt;
 }

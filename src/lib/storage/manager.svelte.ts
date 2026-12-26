@@ -15,6 +15,7 @@ import {
 import { saveSession, clearSession } from "./working-copy";
 import {
   advanceServerBase,
+  completeServerSave,
   getServerBaseGeneration,
   getServerBaseUpdatedAt,
   setServerBaseUpdatedAt,
@@ -336,7 +337,7 @@ export function finalizeSuccessfulSave(
     cancelSessionSave();
   }
   if (newUpdatedAt) {
-    advanceServerBase(newUpdatedAt, completed?.baseGeneration);
+    completeServerSave(newUpdatedAt, completed?.baseGeneration);
   }
   if (clearDirtyState || newUpdatedAt) {
     saveSession(

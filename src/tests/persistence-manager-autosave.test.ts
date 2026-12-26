@@ -11,6 +11,7 @@ import { loadFromApi } from "$lib/storage/load-pipeline";
 import { serializeLayoutToYaml } from "$lib/utils/yaml";
 import {
   getServerBaseUpdatedAt,
+  getServerSavedAt,
   setServerBaseUpdatedAt,
 } from "$lib/storage/server-base";
 import {
@@ -343,6 +344,20 @@ describe("server-mode save stays dirty when an asset write fails (#1426)", () =>
 
     expect(getServerBaseUpdatedAt()).toBe(SAVED_AT);
     expect(getLayoutStore().isDirty).toBe(true);
+  });
+
+  // Storage details shows this as "Last saved", so it must mean images too.
+  it("reports the last completed save, not a layout whose image failed", async () => {
+    const loadedAt = "2026-06-14T09:00:00.000Z";
+    openLayoutWithImage();
+    setServerBaseUpdatedAt(loadedAt);
+    stubFailingUpload();
+
+    expect(await handleSaveToServer()).toBe(false);
+    expect(getServerSavedAt()).toBe(loadedAt);
+
+    finalizeSuccessfulSave(true, SAVED_AT);
+    expect(getServerSavedAt()).toBe(SAVED_AT);
   });
 
   // All tabs share one stored working copy. Until a save finishes, the copy in
