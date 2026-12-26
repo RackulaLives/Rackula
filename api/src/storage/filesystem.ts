@@ -148,11 +148,14 @@ export async function findFolderByUuid(
 
 /**
  * Find the .rackula.yaml file inside a layout folder
- * Returns the filename (not full path) or null if not found
+ * Returns the filename (not full path) or null if not found.
+ * Skips the "._" sidecars macOS writes beside files on exFAT and network drives.
  */
 async function findYamlInFolder(folderPath: string): Promise<string | null> {
   const files = await readdir(folderPath);
-  const yamlFile = files.find((f) => f.endsWith(".rackula.yaml"));
+  const yamlFile = files.find(
+    (f) => f.endsWith(".rackula.yaml") && !f.startsWith("._"),
+  );
   return yamlFile ?? null;
 }
 
@@ -901,7 +904,9 @@ export async function saveLayout(
     }
 
     // Handle rename: if the folder name changed (name change), rename the folder
-    if (existingFolder && existingFolder !== folderPath) {
+    const folderRenamed =
+      existingFolder !== null && existingFolder !== folderPath;
+    if (folderRenamed) {
       // Handle concurrent folder changes gracefully.
       try {
         await rename(existingFolder, folderPath);
@@ -919,25 +924,25 @@ export async function saveLayout(
 
     // The layout name also names the YAML file. Rename the stored copy rather
     // than deleting it, so a crash before the write below still leaves one
-    // complete layout. This runs even when the folder name already matches,
+    // complete layout. This also runs when only the YAML name is out of date,
     // because an earlier save may have stopped between the two renames.
+    const yamlPath = join(folderPath, yamlFilename);
     const storedYamlFilename = await findYamlInFolder(folderPath);
-    if (storedYamlFilename && storedYamlFilename !== yamlFilename) {
-      await replaceFile(
-        join(folderPath, storedYamlFilename),
-        join(folderPath, yamlFilename),
-      );
+    if (
+      storedYamlFilename &&
+      storedYamlFilename !== yamlFilename &&
+      (folderRenamed || !(await fileExists(yamlPath)))
+    ) {
+      await replaceFile(join(folderPath, storedYamlFilename), yamlPath);
     }
 
     // Keep mtime strictly newer than the copy this write replaces, so updatedAt
     // is monotonic per layout even when the filesystem clock has not advanced
     // since the previous write. This keeps the echoed-updatedAt divergence
     // check honest under coarse mtime resolution.
-    const mtime = await writeFileAtomic(
-      join(folderPath, yamlFilename),
-      yamlContent,
-      { newerThanMs: overwrittenMtimeMs },
-    );
+    const mtime = await writeFileAtomic(yamlPath, yamlContent, {
+      newerThanMs: overwrittenMtimeMs,
+    });
     return { id: uuid, isNew, updatedAt: mtime.toISOString() };
   });
 }

@@ -98,7 +98,15 @@ async function createTempFile(
       }
     }
     // The umask may have removed bits from the mode passed to open.
-    await handle.chmod(mode);
+    if ((current.mode & 0o777) !== mode) {
+      try {
+        await handle.chmod(mode);
+      } catch {
+        // Mounts with a fixed owner (CIFS, exFAT, NTFS with uid=) refuse this.
+        // The file then keeps the mode from open, which is no wider than asked
+        // for, unless the mount ignores modes for every new file anyway.
+      }
+    }
     return handle;
   } catch (error) {
     await handle.close();

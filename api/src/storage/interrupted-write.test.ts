@@ -6,11 +6,12 @@
  * size limit (`ulimit -f`) smaller than the new content, so the kernel cuts the
  * write short part-way through, as a crash or a full disk would.
  */
-import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import {
   chmod,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   readdir,
   rm,
@@ -219,6 +220,43 @@ describe("temp files left by a crash", () => {
   });
 });
 
+describe("other files beside the layout", () => {
+  // Which file a directory listing returns first varies by filesystem, so each
+  // case runs over several names to cover both orders.
+  const NAMES = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
+  it("ignores the ._ sidecars macOS writes on exFAT and network drives", async () => {
+    for (const [i, name] of NAMES.entries()) {
+      const uuid = UUID.slice(0, -1) + i;
+      await saveLayout(layoutYaml(name, "o"), uuid);
+      const folder = await findFolderByUuid(uuid);
+      const sidecar = join(folder!, `._${name}.rackula.yaml`);
+      await writeFile(sidecar, "\0sidecar");
+
+      expect((await getLayout(uuid))?.content).toBe(layoutYaml(name, "o"));
+      await saveLayout(layoutYaml(name, "n"), uuid);
+      expect((await getLayout(uuid))?.content).toBe(layoutYaml(name, "n"));
+      expect(await readFile(sidecar, "utf-8")).toBe("\0sidecar");
+    }
+  });
+
+  it("leaves a hand-made copy alone when the name is unchanged", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const folder = await layoutFolder();
+    for (const name of NAMES) {
+      await writeFile(join(folder, `${name}.rackula.yaml`), name);
+    }
+
+    await saveLayout(layoutYaml("Lab", "n"), UUID);
+
+    for (const name of NAMES) {
+      expect(
+        await readFile(join(folder, `${name}.rackula.yaml`), "utf-8"),
+      ).toBe(name);
+    }
+  });
+});
+
 describe("concurrent access", () => {
   it("never exposes a partial layout to a reader during overwrites", async () => {
     const a = layoutYaml("Lab", "a", LARGE);
@@ -274,6 +312,32 @@ describe.skipIf(process.platform === "win32")("file mode", () => {
     await saveLayout(layoutYaml("Lab", "n"), UUID);
 
     expect((await stat(path)).mode & 0o777).toBe(0o660);
+  });
+
+  it("still saves when the filesystem refuses chmod", async () => {
+    // Mounts with a fixed owner (CIFS, exFAT, NTFS with uid=) report new files
+    // as owned by someone else, so chmod fails with EPERM.
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const path = join(await layoutFolder(), "lab.rackula.yaml");
+    // The umask strips bits from this mode, so the save has to try chmod.
+    await chmod(path, 0o666);
+
+    const probe = await open(path, "r");
+    const refusedChmod = spyOn(
+      Object.getPrototypeOf(probe) as typeof probe,
+      "chmod",
+    ).mockRejectedValue(
+      Object.assign(new Error("operation not permitted"), { code: "EPERM" }),
+    );
+    await probe.close();
+    try {
+      await saveLayout(layoutYaml("Lab", "n"), UUID);
+      expect(refusedChmod).toHaveBeenCalled();
+    } finally {
+      refusedChmod.mockRestore();
+    }
+
+    expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "n"));
   });
 
   it("never exposes a private layout through its temp file", async () => {
