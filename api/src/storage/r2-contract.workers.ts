@@ -87,6 +87,13 @@ describe("R2 driver specifics", () => {
     const repeat = await driver.saveSnapshot(ID, copy, { once: true });
 
     expect(repeat).toEqual({ filename: first?.filename, existing: true });
+    // It counts as new again, so the next uploads push out others first.
+    for (let i = 0; i < 4; i += 1) {
+      await driver.saveSnapshot(ID, layoutYaml(`later-${i}`), { once: true });
+    }
+    const kept = (await driver.listSnapshots(ID)) ?? [];
+    expect(kept.length).toBe(5);
+    expect(kept.map((s) => s.filename)).toContain(first?.filename);
   });
 
   it("counts layouts via prefix listing", async () => {

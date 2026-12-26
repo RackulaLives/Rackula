@@ -434,6 +434,10 @@ export function createR2Driver(bucket: R2BucketLike): StorageDriver {
     if (options?.once) {
       for (const { filename } of (await listSnapshots(uuid)) ?? []) {
         if ((await getSnapshot(uuid, filename)) === yamlContent) {
+          // Writing it again makes it the newest, so it lasts as long as a new
+          // one would: the client discards its own copy once this is confirmed.
+          await bucket.put(snapshotsPrefix(uuid) + filename, yamlContent);
+          await pruneSnapshots(uuid);
           return { filename, existing: true };
         }
       }

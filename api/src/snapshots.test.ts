@@ -606,6 +606,37 @@ describe("PUT /layouts/:uuid/snapshots", () => {
     );
   });
 
+  // The app discards its local copy once the upload is confirmed, so a reused
+  // snapshot must last as long as a new one would.
+  it("makes a repeated upload the newest snapshot and keeps to the limit", async () => {
+    const app = await createApp(buildEnv());
+    await putLayout(app, TEST_UUID, createLayoutYaml("My Layout", "v1"));
+    const upload = (marker: string) =>
+      postSnapshot(
+        app,
+        TEST_UUID,
+        createLayoutYaml("My Layout", marker),
+        {},
+        "PUT",
+      );
+    const { filename } = await (await upload("copy-0")).json();
+    for (const n of [1, 2, 3, 4]) await upload(`copy-${n}`);
+    // An earlier prune that failed can leave more than the limit behind.
+    const folder = (await readdir(testDir)).find((f) => f.endsWith(TEST_UUID));
+    await writeFile(
+      join(testDir, folder!, "snapshots", "my-layout~20200101-000000.yaml"),
+      createLayoutYaml("My Layout", "left-behind"),
+    );
+
+    expect((await upload("copy-0")).status).toBe(200);
+
+    const kept = await snapshotFilesOnDisk(TEST_UUID);
+    expect(kept.length).toBeLessThanOrEqual(5);
+    expect(kept).toContain(filename);
+    await upload("copy-5");
+    expect(await snapshotFilesOnDisk(TEST_UUID)).toContain(filename);
+  });
+
   it("keeps one snapshot when the same upload arrives twice at once", async () => {
     const app = await createApp(buildEnv());
     await putLayout(app, TEST_UUID, createLayoutYaml("My Layout", "v1"));
