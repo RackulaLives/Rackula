@@ -1,0 +1,304 @@
+/**
+ * Interrupted-write tests: a process that dies part-way through a save must
+ * leave the previous copy intact and complete.
+ *
+ * The interruption is deterministic. A child process runs the save under a file
+ * size limit (`ulimit -f`) smaller than the new content, so the kernel cuts the
+ * write short part-way through, as a crash or a full disk would.
+ */
+import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  findFolderByUuid,
+  getLayout,
+  getPreCarrierBackup,
+  getSnapshot,
+  listLayouts,
+  listSnapshots,
+  saveLayout,
+  saveSnapshot,
+} from "./filesystem";
+import { getAsset, saveAsset } from "./assets";
+
+const UUID = "550e8400-e29b-41d4-a716-446655440000";
+const STALE_ECHO = "1999-01-01T00:00:00.000Z";
+/** Comfortably above the child's limit whether the shell counts 512B or 1KiB blocks. */
+const LARGE = 2 * 1024 * 1024;
+const LIMIT_BLOCKS = 256;
+const STORAGE_MODULE = join(import.meta.dir, "filesystem.ts");
+
+const originalDataDir = process.env.DATA_DIR;
+let testDir: string;
+
+beforeEach(async () => {
+  testDir = await mkdtemp(join(tmpdir(), "rackula-interrupted-"));
+  process.env.DATA_DIR = testDir;
+});
+
+afterEach(async () => {
+  if (originalDataDir === undefined) {
+    delete process.env.DATA_DIR;
+  } else {
+    process.env.DATA_DIR = originalDataDir;
+  }
+  await rm(testDir, { recursive: true, force: true });
+});
+
+function layoutYaml(name: string, fill: string, size = 16): string {
+  return `version: "1.0.0"\nname: ${name}\ndescription: ${fill.repeat(size)}\nracks: []\n`;
+}
+
+/**
+ * Run a storage call in a child process that cannot write a file past the size
+ * limit. Resolves true when the call completed, false when it was cut short.
+ */
+async function runInterrupted(call: string): Promise<boolean> {
+  const script = `
+    const storage = await import(${JSON.stringify(STORAGE_MODULE)});
+    const layoutYaml = ${layoutYaml.toString()};
+    await storage.${call};
+  `;
+  const child = Bun.spawn(
+    [
+      "sh",
+      "-c",
+      `ulimit -c 0; ulimit -f ${LIMIT_BLOCKS}; exec "$0" -e "$1"`,
+      process.execPath,
+      script,
+    ],
+    {
+      env: {
+        ...process.env,
+        DATA_DIR: testDir,
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+      },
+      stdout: "ignore",
+      stderr: "ignore",
+    },
+  );
+  return (await child.exited) === 0;
+}
+
+async function layoutFolder(): Promise<string> {
+  const folder = await findFolderByUuid(UUID);
+  if (!folder) throw new Error("layout folder missing");
+  return folder;
+}
+
+async function filesUnder(dir: string): Promise<string[]> {
+  return (await readdir(dir, { recursive: true })).sort();
+}
+
+describe.skipIf(process.platform === "win32")("interrupted save", () => {
+  it("completes a small save in the child (harness check)", async () => {
+    expect(
+      await runInterrupted(`saveLayout(layoutYaml("Lab", "n"), "${UUID}")`),
+    ).toBe(true);
+    expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "n"));
+  });
+
+  it("keeps the previous layout when an overwrite is cut short", async () => {
+    const original = layoutYaml("Lab", "o", LARGE);
+    await saveLayout(original, UUID);
+
+    expect(
+      await runInterrupted(
+        `saveLayout(layoutYaml("Lab", "n", ${LARGE}), "${UUID}")`,
+      ),
+    ).toBe(false);
+
+    const stored = await getLayout(UUID);
+    expect(stored?.content === original).toBe(true);
+  });
+
+  it("keeps the previous layout when a renaming save is cut short", async () => {
+    const original = layoutYaml("Old Name", "o", LARGE);
+    await saveLayout(original, UUID);
+
+    expect(
+      await runInterrupted(
+        `saveLayout(layoutYaml("New Name", "n", ${LARGE}), "${UUID}")`,
+      ),
+    ).toBe(false);
+    expect((await getLayout(UUID))?.content === original).toBe(true);
+
+    // The retry must replace the surviving copy, not sit beside it.
+    const retried = layoutYaml("New Name", "n");
+    await saveLayout(retried, UUID);
+    expect((await getLayout(UUID))?.content).toBe(retried);
+    const yamlFiles = (await readdir(await layoutFolder())).filter((f) =>
+      f.endsWith(".rackula.yaml"),
+    );
+    expect(yamlFiles).toEqual(["new-name.rackula.yaml"]);
+  });
+
+  it("keeps a legacy flat layout readable when its migration is cut short", async () => {
+    const original = layoutYaml("Legacy", "o");
+    await writeFile(join(testDir, "legacy.yaml"), original);
+
+    expect(
+      await runInterrupted(
+        `saveLayout(layoutYaml("Legacy", "n", ${LARGE}), "legacy")`,
+      ),
+    ).toBe(false);
+
+    const listed = await listLayouts();
+    expect(listed.map((l) => [l.id, l.valid])).toEqual([["legacy", true]]);
+    expect((await getLayout("legacy"))?.content).toBe(original);
+  });
+
+  it("retries the pre-carrier backup after it was cut short", async () => {
+    const original = layoutYaml("Lab", "o", LARGE);
+    await saveLayout(original, UUID);
+    const migratingSave = `saveLayout(layoutYaml("Lab", "n"), "${UUID}", undefined, { preCarrierMigration: true })`;
+
+    expect(await runInterrupted(migratingSave)).toBe(false);
+    expect(await getPreCarrierBackup(UUID)).toBeNull();
+
+    await saveLayout(layoutYaml("Lab", "n"), UUID, undefined, {
+      preCarrierMigration: true,
+    });
+    expect((await getPreCarrierBackup(UUID)) === original).toBe(true);
+  });
+
+  it("does not list a snapshot that was cut short", async () => {
+    await saveLayout(layoutYaml("Lab", "o", LARGE), UUID);
+
+    expect(
+      await runInterrupted(
+        `saveLayout(layoutYaml("Lab", "n"), "${UUID}", "${STALE_ECHO}")`,
+      ),
+    ).toBe(false);
+
+    expect(await listSnapshots(UUID)).toEqual([]);
+  });
+});
+
+describe("temp files left by a crash", () => {
+  const LEFTOVER = "lab.rackula.yaml.deadbeef.tmp";
+
+  it("are ignored by reads and removed by the next save", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const folder = await layoutFolder();
+    await writeFile(join(folder, LEFTOVER), "version: ");
+
+    expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "o"));
+    expect((await listLayouts()).map((l) => [l.id, l.valid])).toEqual([
+      [UUID, true],
+    ]);
+
+    await saveLayout(layoutYaml("Lab", "n"), UUID);
+    expect(await readdir(folder)).toEqual(["lab.rackula.yaml"]);
+  });
+
+  it("are removed by the next image save for the same device", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const deviceDir = join(await layoutFolder(), "assets", "server");
+    await mkdir(deviceDir, { recursive: true });
+    await writeFile(join(deviceDir, "front.png.deadbeef.tmp"), "partial");
+
+    const png = Uint8Array.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3,
+    ]);
+    await saveAsset(UUID, "server", "front", png.buffer, "image/png");
+
+    expect(await readdir(deviceDir)).toEqual(["front.png"]);
+    const stored = await getAsset(UUID, "server", "front");
+    expect(stored && [...stored.data]).toEqual([...png]);
+  });
+});
+
+describe("concurrent access", () => {
+  it("never exposes a partial layout to a reader during overwrites", async () => {
+    const a = layoutYaml("Lab", "a", LARGE);
+    const b = layoutYaml("Lab", "b", LARGE);
+    await saveLayout(a, UUID);
+    const path = join(await layoutFolder(), "lab.rackula.yaml");
+
+    let saving = true;
+    const saves = (async () => {
+      for (let i = 0; i < 10; i += 1) {
+        await saveLayout(i % 2 === 0 ? b : a, UUID);
+      }
+    })().finally(() => {
+      saving = false;
+    });
+
+    let partialReads = 0;
+    while (saving) {
+      const content = await readFile(path, "utf-8");
+      if (content !== a && content !== b) partialReads += 1;
+    }
+    await saves;
+
+    expect(partialReads).toBe(0);
+  });
+
+  it("keeps every snapshot uploaded in the same second", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const uploads = ["a", "b", "c", "d"].map((f) => layoutYaml("Lab", f));
+
+    const saved = await Promise.all(
+      uploads.map((content) => saveSnapshot(UUID, content)),
+    );
+
+    const contents = await Promise.all(
+      saved.map((s) => getSnapshot(UUID, s?.filename ?? "")),
+    );
+    expect(contents).toEqual(uploads);
+    expect(
+      (await filesUnder(await layoutFolder())).filter((f) =>
+        f.endsWith(".tmp"),
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("file mode", () => {
+  it("keeps the mode of the file it replaces", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const path = join(await layoutFolder(), "lab.rackula.yaml");
+    await chmod(path, 0o660);
+
+    await saveLayout(layoutYaml("Lab", "n"), UUID);
+
+    expect((await stat(path)).mode & 0o777).toBe(0o660);
+  });
+
+  it("never exposes a private layout through its temp file", async () => {
+    await saveLayout(layoutYaml("Lab", "o", LARGE), UUID);
+    const folder = await layoutFolder();
+    await chmod(join(folder, "lab.rackula.yaml"), 0o600);
+
+    let saving = true;
+    const saves = (async () => {
+      for (let i = 0; i < 10; i += 1) {
+        await saveLayout(layoutYaml("Lab", "n", LARGE), UUID);
+      }
+    })().finally(() => {
+      saving = false;
+    });
+
+    const exposed = new Set<string>();
+    while (saving) {
+      for (const name of await readdir(folder)) {
+        const stats = await stat(join(folder, name)).catch(() => null);
+        if (stats && (stats.mode & 0o077) !== 0) exposed.add(name);
+      }
+    }
+    await saves;
+
+    expect([...exposed]).toEqual([]);
+  });
+});

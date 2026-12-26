@@ -5,7 +5,6 @@
 import {
   readdir,
   readFile,
-  writeFile,
   stat,
   mkdir,
   open,
@@ -14,6 +13,12 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import * as yaml from "js-yaml";
+import {
+  removeStaleTempFiles,
+  replaceFile,
+  syncDirectory,
+  writeFileAtomic,
+} from "./atomic-write";
 import { SNAPSHOT_NAME_PATTERN } from "./snapshot-name";
 import { countLayoutsInDir, countAssetsInDir } from "./quota";
 import {
@@ -37,7 +42,7 @@ const MAX_SNAPSHOTS_PER_LAYOUT = 5;
 /**
  * Filename of the one-time durable pre-carrier-migration backup, stored at the
  * layout folder root (outside snapshots/, so it is never pruned). Written once
- * via exclusive create on the first migrating save and read back by
+ * on the first migrating save and read back by
  * {@link getPreCarrierBackup}.
  */
 export const PRE_CARRIER_BACKUP_FILENAME = "pre-carrier-backup.yaml";
@@ -151,6 +156,18 @@ async function findYamlInFolder(folderPath: string): Promise<string | null> {
   return yamlFile ?? null;
 }
 
+async function fileExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return false;
+    }
+    throw error;
+  }
+}
+
 /**
  * Format a snapshot timestamp as YYYYMMDD-HHMMSS (UTC, Syncthing naming)
  */
@@ -212,6 +229,9 @@ async function pruneSnapshots(snapshotsDir: string): Promise<void> {
  * The base name derives from the stored layout's YAML filename (already
  * sanitized by buildYamlFilename when it was written). Prunes to the
  * MAX_SNAPSHOTS_PER_LAYOUT most recent. Returns the snapshot filename.
+ *
+ * Callers must hold the layout lock: it keeps the free-name check and the write
+ * together, so concurrent snapshots cannot overwrite each other.
  */
 async function writeSnapshot(
   folderPath: string,
@@ -228,23 +248,16 @@ async function writeSnapshot(
   const timestamp = formatSnapshotTimestamp(new Date());
   let filename = `${baseName}~${timestamp}.yaml`;
   let suffix = 1;
-  // Exclusive create (wx) makes the existence check and the write one
-  // atomic step so concurrent snapshot writes cannot overwrite each other.
-  for (;;) {
-    try {
-      await writeFile(join(snapshotsDir, filename), yamlContent, {
-        encoding: "utf-8",
-        flag: "wx",
-      });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-        throw error;
-      }
-      filename = `${baseName}~${timestamp}-${suffix}.yaml`;
-      suffix += 1;
-    }
+  const taken = new Set(await readdir(snapshotsDir));
+  while (taken.has(filename)) {
+    filename = `${baseName}~${timestamp}-${suffix}.yaml`;
+    suffix += 1;
   }
+  // The temp file goes in the layout folder because every file in snapshots/
+  // is listed and counts toward the prune bound.
+  await writeFileAtomic(join(snapshotsDir, filename), yamlContent, {
+    tempDir: folderPath,
+  });
 
   await pruneSnapshots(snapshotsDir);
   return filename;
@@ -362,13 +375,15 @@ export async function saveSnapshot(
   uuid: string,
   yamlContent: string,
 ): Promise<{ filename: string } | null> {
-  const folder = await findFolderByUuid(uuid);
-  if (!folder) {
-    return null;
-  }
+  return await withLayoutLock(uuid.toLowerCase(), async () => {
+    const folder = await findFolderByUuid(uuid);
+    if (!folder) {
+      return null;
+    }
 
-  const filename = await writeSnapshot(folder, yamlContent);
-  return { filename };
+    const filename = await writeSnapshot(folder, yamlContent);
+    return { filename };
+  });
 }
 
 /**
@@ -664,8 +679,7 @@ async function migrateLegacyLayout(
 
     // Write YAML to new location
     const yamlPath = join(folderPath, yamlFilename);
-    await writeFile(yamlPath, yamlContent, "utf-8");
-    const stats = await stat(yamlPath);
+    const mtime = await writeFileAtomic(yamlPath, yamlContent);
 
     // Move assets if they exist in old location
     try {
@@ -679,7 +693,8 @@ async function migrateLegacyLayout(
       // No old assets, that's fine
     }
 
-    // Delete old flat file(s)
+    // Delete old flat file(s), once the new folder is sure to survive a crash
+    await syncDirectory(dataDir);
     for (const ext of [".yaml", ".yml"]) {
       try {
         await rm(join(dataDir, `${oldSlug}${ext}`));
@@ -691,7 +706,7 @@ async function migrateLegacyLayout(
       }
     }
 
-    return { id: uuid, isNew: false, updatedAt: stats.mtime.toISOString() };
+    return { id: uuid, isNew: false, updatedAt: mtime.toISOString() };
   } catch (error) {
     if (assetsMoved) {
       try {
@@ -747,9 +762,9 @@ async function legacyLayoutExists(slug: string): Promise<boolean> {
  *
  * When `options.preCarrierMigration` is set and the layout already exists, the
  * current on-disk YAML is also copied once to a durable pre-carrier-migration
- * backup ({@link PRE_CARRIER_BACKUP_FILENAME}) before the overwrite. The backup
- * is written with exclusive create, so a later migrating save never clobbers
- * it (idempotent), and it lives outside snapshots/ so it is never pruned.
+ * backup ({@link PRE_CARRIER_BACKUP_FILENAME}) before the overwrite. A later
+ * migrating save never clobbers an existing backup (idempotent), and it lives
+ * outside snapshots/ so it is never pruned.
  *
  * Returns the layout UUID, whether it was a new layout, and the stored
  * file's updatedAt (mtime, ISO 8601) for clients to echo on the next save
@@ -867,20 +882,15 @@ export async function saveLayout(
               await writeSnapshot(existingFolder, existingContent);
             }
             // Durable one-time pre-carrier-migration backup. Runs against the
-            // pre-rename folder (existingFolder), with exclusive create so a
-            // second migrating save never clobbers the original backup; an
-            // EEXIST is the idempotent no-op for "already backed up".
+            // pre-rename folder (existingFolder), under the layout lock, so a
+            // second migrating save never clobbers the original backup.
             if (options?.preCarrierMigration && existingContent !== undefined) {
-              try {
-                await writeFile(
-                  join(existingFolder, PRE_CARRIER_BACKUP_FILENAME),
-                  existingContent,
-                  { encoding: "utf-8", flag: "wx" },
-                );
-              } catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-                  throw error;
-                }
+              const backupPath = join(
+                existingFolder,
+                PRE_CARRIER_BACKUP_FILENAME,
+              );
+              if (!(await fileExists(backupPath))) {
+                await writeFileAtomic(backupPath, existingContent);
               }
             }
           } finally {
@@ -901,54 +911,34 @@ export async function saveLayout(
         }
         isNew = true;
       }
-
-      // Delete old yaml file if it has a different name
-      const oldYamlFilename = await findYamlInFolder(folderPath).catch(
-        () => null,
-      );
-      if (oldYamlFilename && oldYamlFilename !== yamlFilename) {
-        try {
-          await rm(join(folderPath, oldYamlFilename));
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-            logger.warn(
-              { err: error },
-              `Failed to delete stale YAML file "${oldYamlFilename}" in "${folderPath}"`,
-            );
-          }
-        }
-      }
     }
 
     // Create folder if it doesn't exist
     await mkdir(folderPath, { recursive: true });
+    await removeStaleTempFiles(folderPath);
 
-    // Write the YAML file. Stat the same descriptor so the returned
-    // updatedAt belongs to this write, not to a concurrent writer's file.
-    const yamlPath = join(folderPath, yamlFilename);
-    const handle = await open(yamlPath, "w");
-    try {
-      await handle.writeFile(yamlContent, "utf-8");
-      let stats = await handle.stat();
-      let mtime = stats.mtime;
-      // Guarantee a strictly newer mtime than the copy this write replaced, so
-      // updatedAt is monotonic per layout even when the filesystem clock has
-      // not advanced since the previous write. This keeps the echoed-updatedAt
-      // divergence check honest under coarse mtime resolution. Only mtime is
-      // bumped; atime is preserved since storage never reads it.
-      if (
-        overwrittenMtimeMs !== undefined &&
-        mtime.getTime() <= overwrittenMtimeMs
-      ) {
-        const bumped = new Date(overwrittenMtimeMs + 1);
-        await handle.utimes(stats.atime, bumped);
-        stats = await handle.stat();
-        mtime = stats.mtime;
-      }
-      return { id: uuid, isNew, updatedAt: mtime.toISOString() };
-    } finally {
-      await handle.close();
+    // The layout name also names the YAML file. Rename the stored copy rather
+    // than deleting it, so a crash before the write below still leaves one
+    // complete layout. This runs even when the folder name already matches,
+    // because an earlier save may have stopped between the two renames.
+    const storedYamlFilename = await findYamlInFolder(folderPath);
+    if (storedYamlFilename && storedYamlFilename !== yamlFilename) {
+      await replaceFile(
+        join(folderPath, storedYamlFilename),
+        join(folderPath, yamlFilename),
+      );
     }
+
+    // Keep mtime strictly newer than the copy this write replaces, so updatedAt
+    // is monotonic per layout even when the filesystem clock has not advanced
+    // since the previous write. This keeps the echoed-updatedAt divergence
+    // check honest under coarse mtime resolution.
+    const mtime = await writeFileAtomic(
+      join(folderPath, yamlFilename),
+      yamlContent,
+      { newerThanMs: overwrittenMtimeMs },
+    );
+    return { id: uuid, isNew, updatedAt: mtime.toISOString() };
   });
 }
 
