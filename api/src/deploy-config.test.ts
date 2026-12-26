@@ -142,6 +142,14 @@ describe("nginx API proxy query string preservation", () => {
       );
     });
 
+    it("allows uploads up to the API's 5MB image limit", () => {
+      expect(block).toContain("client_max_body_size 5m;");
+    });
+
+    it("streams uploads instead of buffering them in the 5MB /tmp", () => {
+      expect(block).toContain("proxy_request_buffering off;");
+    });
+
     it("carries the query string on the explicit /api/health upstream URI", () => {
       // Exact-match endpoints set an explicit upstream URI, so they must append
       // $is_args$args to forward the query string (the URI-less rule above does
