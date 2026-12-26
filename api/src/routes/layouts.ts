@@ -337,22 +337,21 @@ layouts.on(["PUT", "POST"], "/:uuid/snapshots", async (c) => {
 
     // Repeating a PUT must change nothing, so a copy that is already kept is not
     // stored again: that would push an older snapshot out.
-    const storage = c.get("storage");
-    if (c.req.method === "PUT") {
-      const kept = (await storage.listSnapshots(uuidResult.data)) ?? [];
-      for (const { filename } of kept) {
-        const content = await storage.getSnapshot(uuidResult.data, filename);
-        if (content === yamlContent) {
-          return c.json({ filename, message: "Snapshot already saved" }, 200);
-        }
-      }
-    }
-
-    const result = await storage.saveSnapshot(uuidResult.data, yamlContent);
+    const result = await c
+      .get("storage")
+      .saveSnapshot(uuidResult.data, yamlContent, {
+        once: c.req.method === "PUT",
+      });
     if (!result) {
       return c.json({ error: "Layout not found" }, 404);
     }
 
+    if (result.existing) {
+      return c.json(
+        { filename: result.filename, message: "Snapshot already saved" },
+        200,
+      );
+    }
     return c.json(
       { filename: result.filename, message: "Snapshot saved" },
       201,

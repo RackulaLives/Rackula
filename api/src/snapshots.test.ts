@@ -606,6 +606,24 @@ describe("PUT /layouts/:uuid/snapshots", () => {
     );
   });
 
+  it("keeps one snapshot when the same upload arrives twice at once", async () => {
+    const app = await createApp(buildEnv());
+    await putLayout(app, TEST_UUID, createLayoutYaml("My Layout", "v1"));
+    const copy = createLayoutYaml("My Layout", "losing-local-copy");
+
+    const responses = await Promise.all([
+      postSnapshot(app, TEST_UUID, copy, {}, "PUT"),
+      postSnapshot(app, TEST_UUID, copy, {}, "PUT"),
+    ]);
+
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 201]);
+    const names = await Promise.all(
+      responses.map(async (r) => (await r.json()).filename),
+    );
+    expect(await snapshotFilesOnDisk(TEST_UUID)).toEqual([names[0]]);
+    expect(names[1]).toBe(names[0]);
+  });
+
   it("returns 404 for a layout that does not exist", async () => {
     const app = await createApp(buildEnv());
     const response = await postSnapshot(

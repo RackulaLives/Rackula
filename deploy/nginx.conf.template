@@ -220,6 +220,9 @@ server {
         # Stream uploads to the API. Buffered, they go to /tmp, which the compose
         # files cap at 5MB, so one large image fails with "no space left".
         proxy_request_buffering off;
+        # Without this, older nginx asks the API to close the connection. The API
+        # then hangs up when it refuses an upload early, and the refusal is lost.
+        proxy_set_header Connection "";
 
         # Strip /api prefix: /api/layouts -> /layouts
         # Using rewrite to capture path after /api and forward without prefix

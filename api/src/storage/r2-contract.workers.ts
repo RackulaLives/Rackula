@@ -77,6 +77,18 @@ describe("R2 driver specifics", () => {
     }
   });
 
+  it("returns the kept snapshot when an upload is repeated with once", async () => {
+    const driver = createR2Driver(bucket);
+    await driver.saveLayout(layoutYaml("Repeat"), ID);
+    const copy = layoutYaml("losing-copy");
+
+    const first = await driver.saveSnapshot(ID, copy, { once: true });
+    await driver.saveSnapshot(ID, layoutYaml("another-copy"), { once: true });
+    const repeat = await driver.saveSnapshot(ID, copy, { once: true });
+
+    expect(repeat).toEqual({ filename: first?.filename, existing: true });
+  });
+
   it("counts layouts via prefix listing", async () => {
     const driver = createR2Driver(bucket);
     expect(await driver.countLayouts()).toBe(0);
