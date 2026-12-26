@@ -54,7 +54,7 @@ Server-mode layout files gain a top-level marker and use fingerprints in the exi
 image_refs: true
 images:
   server-1u:
-    front: sha256:9f2c... # 64 lowercase hex characters
+    front: sha256:9f2c... # 64 lowercase hex characters, sometimes with a -N suffix
 ```
 
 - A layout with `image_refs: true` is called converted. Its `images` section is the complete list, and it never falls back to old image files, even when the list is empty.
@@ -67,7 +67,7 @@ images:
 Image bytes are stored once per layout and never modified:
 
 - Filesystem: `{layout folder}/images/{hash}.{ext}`
-- R2: `layouts/{uuid}/images/{hash}`, with the content type in the object's HTTP metadata
+- R2: `layouts/{uuid}/images/{hash}` or `{hash}-{n}` (see "Cleanup"), with the content type in the object's HTTP metadata
 
 `deleteLayout` already removes the whole layout subtree on both backends, so it covers the new location.
 
@@ -89,7 +89,7 @@ nginx has no `client_max_body_size`, so its 1MB default rejects larger images be
 
 ### Read an image
 
-`GET /assets/:layoutId/images/:hash`. Returns the bytes with `Cache-Control: private, no-cache` and the hash as the `ETag`. The browser checks with the server before reusing its copy, so an image is not sent again, and someone who has logged out cannot read it from the cache. The hash must be exactly 64 lowercase hex characters. The route must be registered so that the existing `/:layoutId/:deviceSlug/:face` route does not capture it.
+`GET /assets/:layoutId/images/:hash`. Returns the bytes with `Cache-Control: private, no-cache` and the hash as the `ETag`. The browser checks with the server before reusing its copy, so an image is not sent again, and someone who has logged out cannot read it from the cache. The hash must be exactly 64 lowercase hex characters, with an optional `-` and number. The route must be registered so that the existing `/:layoutId/:deviceSlug/:face` route does not capture it.
 
 ### Import old images
 
@@ -133,7 +133,7 @@ Filesystem:
 R2:
 
 - Each attempt of the existing conditional-write loop re-runs steps 1 to 3 against the object it read.
-- After the write, the driver re-checks fingerprints that the previous version did not have. If cleanup has removed one, the save still succeeds and the response names it in `missingImages`. The client uploads it again and saves.
+- After the write, the driver re-checks fingerprints that the previous version did not have. If one is missing or was marked for deletion meanwhile, the save still succeeds and the response names it in `missingImages`. The client uploads it again and saves.
 
 ### Old image routes
 
@@ -224,12 +224,14 @@ Old image files are deleted when the layout is converted and every retained snap
 
 To bound storage, a layout keeps at most `RACKULA_MAX_ASSETS_PER_LAYOUT` unused images. Past that, the oldest unused ones do not wait the 24 hours: the filesystem deletes them at once, and R2 marks them for deletion at once and deletes them at least an hour later, as below. A layout on R2 can therefore be over the cap for a while. The cap never refuses an upload, so it cannot block a save. It does not apply when the limit is 0.
 
-The filesystem driver runs cleanup inside the layout lock, so no save can overlap it. R2 has no lock and no conditional delete, so there deletion takes two stages:
+The filesystem driver runs cleanup inside the layout lock, so no save can overlap it.
 
-1. After 24 hours unused, or as soon as the layout is over the cap, the image is marked for deletion in the unused-image record, using a conditional write. From then on, a save that names it is answered as if it were missing, and uploading it again stores it and removes the mark.
-2. At least an hour later, longer than any request can run, a later cleanup checks again that the mark is still there and that no retained version names the image, and deletes it.
+R2 has no lock and no conditional delete, so there deletion takes two stages, and a marked image is never brought back:
 
-A save that checked the image before the mark was set has finished by the second stage, so the second check sees it. What remains is an upload of the same image that lands between the second check and the delete. The re-check after the layout write catches that when the delete has finished, and the client uploads the image again. The rest is accepted: it needs a delete that is still running after a whole upload and save, for an image nobody has used for a day.
+1. After 24 hours unused, or as soon as the layout is over the cap, the image is marked for deletion in the unused-image record, using a conditional write. From then on its reference counts as missing: a save or an image upload never answers with it. Uploading the same bytes again stores a new copy under a new reference, `sha256:<hash>-2`, then `-3` and so on, created only if that key is free.
+2. At least an hour later, longer than any request can run, a later cleanup reads every retained version again. If one names the image, because its save passed the check before the mark was set, the mark is removed. Otherwise the image is deleted.
+
+A save that finishes after the mark cannot name the marked key, and one that checked before the mark has finished by the second stage. So nothing can come to name the key between the second check and the delete, however long the delete takes. The same check covers snapshot uploads: a reference that is marked is stored as missing, and restoring the snapshot warns about it.
 
 ## How the open findings are covered
 
@@ -279,7 +281,7 @@ Shared storage contract (`api/src/storage/storage-contract.ts`), run on both dri
 - An over-limit layout can convert and save, but cannot add an image.
 - Cleanup keeps images named by the current layout, a snapshot or the backup, and images unused for less than 24 hours.
 - Cleanup deletes nothing when a retained version cannot be parsed.
-- R2 only: an image marked for deletion is kept if a save names it before the second stage.
+- R2 only: an image marked for deletion is kept if a save that started earlier names it, and uploading the same bytes after the mark returns a different reference.
 - Two saves changing the same image leave a layout that names the winner's image, and a snapshot that names the loser's.
 - Filesystem only: an upload during a rename leaves one folder, and a crash between writing the new file and removing the old one loads the new version.
 

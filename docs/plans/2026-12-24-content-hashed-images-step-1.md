@@ -22,10 +22,11 @@
 
 ## Changes made while building
 
-The PRs are the record where they differ from the tasks below.
+Step 1 is built. Do not follow Tasks 2 and 4 as written: the PRs replaced parts of them, as listed here. The tasks are kept as the record of the original plan.
 
 - Task 2: `saveLayoutToServer` reports the stored version through an `onCommitted` callback before it writes any image, instead of on the error. Waiting for the images left overlapping saves with an older base. The base lives in memory until the save finishes, never moves backwards, and is not changed by a save that started before the layout was reopened.
-- Task 4: nginx also needed `proxy_request_buffering off`. With only the size limit, a 5MB image filled the 5MB `/tmp`. The check is a script that CI runs on the built image, not a manual run.
+- Task 4: nginx also needed `proxy_request_buffering off`. With only the size limit, a 5MB image filled the 5MB `/tmp`. The check is a script that CI runs on the built image, not a manual run. The upstream connection is also kept open, so an older nginx does not lose an early refusal.
+- Task 5: repeating the `PUT` stores nothing new, so a retry cannot push out an older snapshot.
 
 ## Review Focus
 
@@ -114,6 +115,8 @@ Run: `npx vitest run src/tests/save-layout-to-server.test.ts` Expected: PASS.
 - [ ] **Step 6: Commit** as `fix: upload images in place instead of deleting them first`
 
 ### Task 2: Keep the saved version's timestamp when an image upload fails
+
+> Replaced. Built in #3773 with an `onCommitted` callback that runs before any image is written. See "Changes made while building".
 
 When the layout saves but an image fails, the client keeps its old base. Every retry then looks like a conflict, and the server takes another snapshot.
 
@@ -254,6 +257,8 @@ Run: `npm run lint && npm run check && npm run test:run && (cd api && bun test &
 ## PR 2: proxy uploads
 
 ### Task 4: Let images up to 5MB through the bundled nginx
+
+> Extended. Built in #3772 with `proxy_request_buffering off` and `proxy_set_header Connection ""` as well, and a CI check that uploads 5MB. See "Changes made while building".
 
 **Files:**
 
