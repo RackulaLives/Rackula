@@ -388,7 +388,7 @@ export const allenHeathDevices: DeviceType[] = [
     links: [
       {
         label: "Manufacturer specifications",
-        url: "https://support.allen-heath.com/hc/de/articles/40139119606417-AHM-64-Erste-Schritte-Anleitung",
+        url: "https://support.allen-heath.com/hc/en-gb/articles/40139119606417-AHM-64-Getting-Started-Guide",
       },
     ],
   },

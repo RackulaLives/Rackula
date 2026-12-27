@@ -299,7 +299,6 @@ export const luminexDevices: DeviceType[] = [
     category: "av-media",
     colour: CATEGORY_COLOURS["av-media"],
     is_full_depth: false,
-    slot_width: 1,
     notes: "Chassis depth: 210 mm.",
     links: [
       {
