@@ -9,7 +9,6 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import {
   chmod,
-  chown,
   mkdir,
   mkdtemp,
   open,
@@ -748,52 +747,62 @@ describe.skipIf(process.platform === "win32")("file mode", () => {
   );
 
   describe("when the owner cannot be kept", () => {
-    /** Save over a layout in another group, refusing the first `times` chowns. */
-    async function saveRefusingChown(times: number) {
+    /**
+     * Save over a layout with `mode` that belongs to another group, refusing
+     * the first `chowns` ownership changes and, if asked, every mode change.
+     */
+    async function saveRefusing(
+      mode: number,
+      refuse: { chowns: number; chmod?: boolean },
+    ) {
       await saveLayout(layoutYaml("Lab", "o"), UUID);
       const path = join(await layoutFolder(), "lab.rackula.yaml");
-      const { uid, gid } = await stat(path);
+      const layout = await open(path, "r");
+      const { uid, gid } = await layout.stat();
       const otherGroup = process.getgroups!().find((group) => group !== gid)!;
-      await chown(path, uid, otherGroup);
-      await chmod(path, 0o664);
+      await layout.chown(uid, otherGroup);
+      await layout.chmod(mode);
+      const proto = Object.getPrototypeOf(layout) as typeof layout;
+      await layout.close();
 
-      const probe = await open(path, "r");
-      const proto = Object.getPrototypeOf(probe) as typeof probe;
-      await probe.close();
-      const realChown = proto.chown;
-      let calls = 0;
-      const spy = spyOn(proto, "chown").mockImplementation(async function (
-        this: typeof probe,
-        owner: number,
-        group: number,
-      ) {
-        calls += 1;
-        if (calls <= times) {
-          throw Object.assign(new Error("EPERM"), { code: "EPERM" });
-        }
-        return realChown.call(this, owner, group);
-      });
+      const refused = Object.assign(new Error("EPERM"), { code: "EPERM" });
+      const chownSpy = spyOn(proto, "chown");
+      for (let i = 0; i < refuse.chowns; i += 1) {
+        chownSpy.mockRejectedValueOnce(refused);
+      }
+      const chmodSpy = spyOn(proto, "chmod");
+      if (refuse.chmod) chmodSpy.mockRejectedValue(refused);
       try {
         await saveLayout(layoutYaml("Lab", "n"), UUID);
       } finally {
-        spy.mockRestore();
+        chownSpy.mockRestore();
+        chmodSpy.mockRestore();
       }
-      return { saved: await stat(path), otherGroup };
+      const saved = await stat(path);
+      return { mode: saved.mode & 0o777, gid: saved.gid, otherGroup };
     }
 
     const hasOtherGroup = (process.getgroups?.().length ?? 0) > 1;
 
     it.skipIf(!hasOtherGroup)("still keeps the group", async () => {
-      const { saved, otherGroup } = await saveRefusingChown(1);
-      expect(saved.gid).toBe(otherGroup);
-      expect(saved.mode & 0o777).toBe(0o664);
+      const saved = await saveRefusing(0o664, { chowns: 1 });
+      expect(saved.gid).toBe(saved.otherGroup);
+      expect(saved.mode).toBe(0o664);
     });
 
     it.skipIf(!hasOtherGroup)(
       "gives a different group no more access than everyone else",
       async () => {
-        const { saved } = await saveRefusingChown(2);
-        expect(saved.mode & 0o777).toBe(0o644);
+        expect((await saveRefusing(0o664, { chowns: 2 })).mode).toBe(0o644);
+        expect((await saveRefusing(0o604, { chowns: 2 })).mode).toBe(0o604);
+      },
+    );
+
+    it.skipIf(!hasOtherGroup)(
+      "gives a different group no access even when chmod is refused too",
+      async () => {
+        const saved = await saveRefusing(0o660, { chowns: 2, chmod: true });
+        expect(saved.mode).toBe(0o600);
       },
     );
   });

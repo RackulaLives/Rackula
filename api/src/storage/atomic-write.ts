@@ -131,16 +131,17 @@ async function createTempFile(
     return await open(tempPath, "wx");
   }
 
-  let mode = previous.mode & 0o777;
-  const handle = await open(tempPath, "wx", mode);
+  // The group bits are meant for the old file's group. Until the new file has
+  // that group, its own group gets no more than everyone else does. Starting
+  // narrow means that a refused chown or chmod can never widen access.
+  const previousMode = previous.mode & 0o777;
+  const narrowMode = previousMode & (0o707 | ((previousMode & 0o007) << 3));
+  const handle = await open(tempPath, "wx", narrowMode);
   try {
     const current = await handle.stat();
-    if (!(await copyOwnership(handle, current, previous))) {
-      // The group bits were meant for another group. Give this one only what
-      // everyone else already has.
-      mode = (mode & 0o707) | ((mode & 0o007) << 3);
-    }
-    // The umask may have removed bits from the mode passed to open.
+    const groupKept = await copyOwnership(handle, current, previous);
+    const mode = groupKept ? previousMode : narrowMode;
+    // The umask may also have removed bits from the mode passed to open.
     if ((current.mode & 0o777) !== mode) {
       try {
         await handle.chmod(mode);
