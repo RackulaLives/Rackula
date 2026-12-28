@@ -400,20 +400,31 @@ describe("other files beside the layout", () => {
     }
   });
 
-  it("leaves a hand-made copy alone when the name is unchanged", async () => {
+  it("saves and reads the layout, not the hand-made copies beside it", async () => {
     await saveLayout(layoutYaml("Lab", "o"), UUID);
-    const folder = await layoutFolder();
     for (const name of NAMES) {
-      await writeFile(join(folder, `${name}.rackula.yaml`), name);
+      await writeFile(join(await layoutFolder(), `${name}.rackula.yaml`), name);
     }
 
-    await saveLayout(layoutYaml("Lab", "n"), UUID);
+    // Overwrite with a snapshot, then change the layout's name.
+    await saveLayout(layoutYaml("Lab", "n"), UUID, STALE_ECHO);
+    expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "n"));
+    const [snapshot] = (await listSnapshots(UUID)) ?? [];
+    expect(await getSnapshot(UUID, snapshot?.filename ?? "")).toBe(
+      layoutYaml("Lab", "o"),
+    );
 
+    await saveLayout(layoutYaml("New Lab", "r"), UUID);
+    expect((await getLayout(UUID))?.content).toBe(layoutYaml("New Lab", "r"));
+    expect((await listLayouts()).map((l) => l.name)).toEqual(["New Lab"]);
+
+    const folder = await layoutFolder();
     for (const name of NAMES) {
       expect(
         await readFile(join(folder, `${name}.rackula.yaml`), "utf-8"),
       ).toBe(name);
     }
+    expect(await readdir(folder)).not.toContain("lab.rackula.yaml");
   });
 });
 

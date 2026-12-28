@@ -11,7 +11,7 @@ import {
   rm,
   rename,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import * as yaml from "js-yaml";
 import {
   removeStaleTempFiles,
@@ -149,14 +149,21 @@ export async function findFolderByUuid(
 /**
  * Find the .rackula.yaml file inside a layout folder
  * Returns the filename (not full path) or null if not found.
+ *
+ * Folder and file are both named after the layout, so the file that matches the
+ * folder wins over any copy beside it. Otherwise the first one found is used: a
+ * hand-renamed file, or a save that stopped between renaming the two.
  * Skips the "._" sidecars macOS writes beside files on exFAT and network drives.
  */
 async function findYamlInFolder(folderPath: string): Promise<string | null> {
   const files = await readdir(folderPath);
-  const yamlFile = files.find(
+  const yamlFiles = files.filter(
     (f) => f.endsWith(".rackula.yaml") && !f.startsWith("._"),
   );
-  return yamlFile ?? null;
+  const folderName = basename(folderPath);
+  const uuid = extractUuidFromFolderName(folderName);
+  const expected = buildYamlFilename(folderName.replace(`-${uuid}`, ""));
+  return yamlFiles.includes(expected) ? expected : (yamlFiles[0] ?? null);
 }
 
 async function fileExists(path: string): Promise<boolean> {
@@ -856,6 +863,7 @@ export async function saveLayout(
     // making the divergence check below read the two copies as identical and
     // overwrite a diverged copy without snapshotting it.
     let overwrittenMtimeMs: number | undefined;
+    let storedYamlFilename: string | undefined;
 
     // Pre-overwrite snapshot: when the client's echoed updatedAt does not
     // match the stored copy, the copies diverged. Capture the stored YAML
@@ -877,6 +885,7 @@ export async function saveLayout(
           handle = undefined;
         }
         if (handle) {
+          storedYamlFilename = existingYamlFilename;
           try {
             const existingStats = await handle.stat();
             overwrittenMtimeMs = existingStats.mtime.getTime();
@@ -918,9 +927,7 @@ export async function saveLayout(
     }
 
     // Handle rename: if the folder name changed (name change), rename the folder
-    const folderRenamed =
-      existingFolder !== null && existingFolder !== folderPath;
-    if (folderRenamed) {
+    if (existingFolder && existingFolder !== folderPath) {
       // Handle concurrent folder changes gracefully.
       try {
         await rename(existingFolder, folderPath);
@@ -929,6 +936,7 @@ export async function saveLayout(
           throw error;
         }
         isNew = true;
+        storedYamlFilename = undefined;
       }
     }
 
@@ -944,12 +952,7 @@ export async function saveLayout(
     // complete layout. This also runs when only the YAML name is out of date,
     // because an earlier save may have stopped between the two renames.
     const yamlPath = join(folderPath, yamlFilename);
-    const storedYamlFilename = await findYamlInFolder(folderPath);
-    if (
-      storedYamlFilename &&
-      storedYamlFilename !== yamlFilename &&
-      (folderRenamed || !(await fileExists(yamlPath)))
-    ) {
+    if (storedYamlFilename && storedYamlFilename !== yamlFilename) {
       await replaceFile(join(folderPath, storedYamlFilename), yamlPath);
     }
 
