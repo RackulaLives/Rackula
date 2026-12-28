@@ -6,6 +6,7 @@
  * content, never a partial one.
  */
 import { randomUUID } from "node:crypto";
+import type { Stats } from "node:fs";
 import {
   open,
   readdir,
@@ -92,9 +93,31 @@ export async function syncDirectory(dir: string): Promise<void> {
 }
 
 /**
+ * Give a new file the owner and group of the one it will replace. Only root may
+ * give a file away, so the owner can stay this user, but a member of the group
+ * may still set that. Returns whether the group was kept.
+ */
+async function copyOwnership(
+  handle: FileHandle,
+  current: Stats,
+  previous: Stats,
+): Promise<boolean> {
+  if (previous.uid === current.uid && previous.gid === current.gid) return true;
+  for (const uid of [previous.uid, current.uid]) {
+    try {
+      await handle.chown(uid, previous.gid);
+      return true;
+    } catch {
+      // Try again without changing the owner.
+    }
+  }
+  return previous.gid === current.gid;
+}
+
+/**
  * Create an empty temp file with the mode of the file it will replace, and its
- * owner where permitted. This happens before any content is written, so a
- * private layout is never readable through its temp file.
+ * owner and group where permitted. This happens before any content is written,
+ * so a private layout is never readable through its temp file.
  */
 async function createTempFile(
   tempPath: string,
@@ -108,16 +131,14 @@ async function createTempFile(
     return await open(tempPath, "wx");
   }
 
-  const mode = previous.mode & 0o777;
+  let mode = previous.mode & 0o777;
   const handle = await open(tempPath, "wx", mode);
   try {
     const current = await handle.stat();
-    if (previous.uid !== current.uid || previous.gid !== current.gid) {
-      try {
-        await handle.chown(previous.uid, previous.gid);
-      } catch {
-        // Only root may give a file away; the new file then belongs to this user.
-      }
+    if (!(await copyOwnership(handle, current, previous))) {
+      // The group bits were meant for another group. Give this one only what
+      // everyone else already has.
+      mode = (mode & 0o707) | ((mode & 0o007) << 3);
     }
     // The umask may have removed bits from the mode passed to open.
     if ((current.mode & 0o777) !== mode) {

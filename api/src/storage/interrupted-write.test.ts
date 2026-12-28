@@ -9,6 +9,7 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import {
   chmod,
+  chown,
   mkdir,
   mkdtemp,
   open,
@@ -557,6 +558,24 @@ describe.skipIf(process.platform === "win32")("directory flush", () => {
     );
   });
 
+  it("keeps the snapshot limit when a save is retried after its flush failed", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    for (const fill of ["a", "b", "c", "d", "e"]) {
+      await saveSnapshot(UUID, layoutYaml("Lab", fill));
+    }
+    const before = (await listSnapshots(UUID))?.length;
+    const snapshotsDir = await stat(join(await layoutFolder(), "snapshots"));
+
+    await withDirectorySync(failWith("EIO", snapshotsDir.ino), async () => {
+      await expect(saveSnapshot(UUID, layoutYaml("Lab", "f"))).rejects.toThrow(
+        "EIO",
+      );
+    });
+    await saveSnapshot(UUID, layoutYaml("Lab", "f"));
+
+    expect((await listSnapshots(UUID))?.length).toBe(before);
+  });
+
   it("does not snapshot its own copy when a save is retried after the final flush failed", async () => {
     const { updatedAt } = await saveLayout(layoutYaml("Lab", "o"), UUID);
     const folder = await stat(await layoutFolder());
@@ -696,6 +715,88 @@ describe.skipIf(process.platform === "win32")("file mode", () => {
       expect(await listSnapshots(UUID)).toEqual([]);
     },
   );
+
+  it.skipIf(process.getuid?.() === 0)(
+    "refuses to replace a read-only copy that has the layout's new name",
+    async () => {
+      await saveLayout(layoutYaml("Lab", "o"), UUID);
+      const copy = join(await layoutFolder(), "new-lab.rackula.yaml");
+      await writeFile(copy, "copy");
+      await chmod(copy, 0o444);
+
+      await expect(
+        saveLayout(layoutYaml("New Lab", "n"), UUID),
+      ).rejects.toThrow("EACCES");
+
+      expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "o"));
+      expect(await readFile(copy, "utf-8")).toBe("copy");
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    "saves when an older snapshot cannot be read",
+    async () => {
+      await saveLayout(layoutYaml("Lab", "o"), UUID);
+      const older = await saveSnapshot(UUID, layoutYaml("Lab", "s"));
+      const snapshots = join(await layoutFolder(), "snapshots");
+      await chmod(join(snapshots, older!.filename), 0o000);
+
+      await saveLayout(layoutYaml("Lab", "n"), UUID, STALE_ECHO);
+
+      expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "n"));
+    },
+  );
+
+  describe("when the owner cannot be kept", () => {
+    /** Save over a layout in another group, refusing the first `times` chowns. */
+    async function saveRefusingChown(times: number) {
+      await saveLayout(layoutYaml("Lab", "o"), UUID);
+      const path = join(await layoutFolder(), "lab.rackula.yaml");
+      const { uid, gid } = await stat(path);
+      const otherGroup = process.getgroups!().find((group) => group !== gid)!;
+      await chown(path, uid, otherGroup);
+      await chmod(path, 0o664);
+
+      const probe = await open(path, "r");
+      const proto = Object.getPrototypeOf(probe) as typeof probe;
+      await probe.close();
+      const realChown = proto.chown;
+      let calls = 0;
+      const spy = spyOn(proto, "chown").mockImplementation(async function (
+        this: typeof probe,
+        owner: number,
+        group: number,
+      ) {
+        calls += 1;
+        if (calls <= times) {
+          throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+        }
+        return realChown.call(this, owner, group);
+      });
+      try {
+        await saveLayout(layoutYaml("Lab", "n"), UUID);
+      } finally {
+        spy.mockRestore();
+      }
+      return { saved: await stat(path), otherGroup };
+    }
+
+    const hasOtherGroup = (process.getgroups?.().length ?? 0) > 1;
+
+    it.skipIf(!hasOtherGroup)("still keeps the group", async () => {
+      const { saved, otherGroup } = await saveRefusingChown(1);
+      expect(saved.gid).toBe(otherGroup);
+      expect(saved.mode & 0o777).toBe(0o664);
+    });
+
+    it.skipIf(!hasOtherGroup)(
+      "gives a different group no more access than everyone else",
+      async () => {
+        const { saved } = await saveRefusingChown(2);
+        expect(saved.mode & 0o777).toBe(0o644);
+      },
+    );
+  });
 
   it("still saves when the filesystem refuses chmod", async () => {
     // Mounts with a fixed owner (CIFS, exFAT, NTFS with uid=) report new files

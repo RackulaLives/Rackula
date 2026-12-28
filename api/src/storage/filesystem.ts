@@ -3,6 +3,8 @@
  * Uses folder-per-layout structure: {DATA_DIR}/{Name}-{UUID}/{name}.rackula.yaml
  */
 import {
+  access,
+  constants,
   readdir,
   readFile,
   stat,
@@ -288,12 +290,17 @@ async function writeSnapshot(
   // A retry after a failed flush finds its snapshot already in place. Storing
   // it again would push out an older one.
   const [newest] = await snapshotNamesNewestFirst(snapshotsDir);
-  if (
-    newest !== undefined &&
-    (await readFile(join(snapshotsDir, newest), "utf-8")) === yamlContent
-  ) {
-    await syncDirectory(snapshotsDir);
-    return newest;
+  if (newest !== undefined) {
+    // One that cannot be read counts as different, so it never blocks a save.
+    const newestContent = await readFile(
+      join(snapshotsDir, newest),
+      "utf-8",
+    ).catch(() => null);
+    if (newestContent === yamlContent) {
+      await syncDirectory(snapshotsDir);
+      await pruneSnapshots(snapshotsDir);
+      return newest;
+    }
   }
 
   const timestamp = formatSnapshotTimestamp(new Date());
@@ -977,19 +984,21 @@ export async function saveLayout(
       isNew = true;
     }
     await removeStaleTempFiles(currentFolder);
+    // A copy that already has the layout's new name is replaced too, so it must
+    // be writable as well.
+    const yamlPath = join(currentFolder, yamlFilename);
+    if (await fileExists(yamlPath)) {
+      await access(yamlPath, constants.W_OK);
+    }
 
     // Keep mtime strictly newer than the copy this write replaces, so updatedAt
     // is monotonic per layout even when the filesystem clock has not advanced
     // since the previous write. This keeps the echoed-updatedAt divergence
     // check honest under coarse mtime resolution.
-    const mtime = await writeFileAtomic(
-      join(currentFolder, yamlFilename),
-      yamlContent,
-      {
-        newerThanMs: overwrittenMtimeMs,
-        replaces: join(currentFolder, storedYamlFilename ?? yamlFilename),
-      },
-    );
+    const mtime = await writeFileAtomic(yamlPath, yamlContent, {
+      newerThanMs: overwrittenMtimeMs,
+      replaces: join(currentFolder, storedYamlFilename ?? yamlFilename),
+    });
 
     if (currentFolder !== folderPath) {
       await rename(currentFolder, folderPath);
