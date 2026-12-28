@@ -394,38 +394,6 @@ export const yamahaDevices: DeviceType[] = [
     ],
   },
   {
-    slug: "yamaha-dm3",
-    u_height: 11,
-    manufacturer: "Yamaha",
-    model: "DM3",
-    category: "av-media",
-    colour: CATEGORY_COLOURS["av-media"],
-    notes:
-      "Requires optional RK-DM3 rack rails. Yamaha recommends reserving 13U for access to the rear connectors.",
-    links: [
-      {
-        label: "Manufacturer specifications",
-        url: "https://faq.yamaha.com/my/s/article/000027724",
-      },
-    ],
-  },
-  {
-    slug: "yamaha-dm3-standard",
-    u_height: 11,
-    manufacturer: "Yamaha",
-    model: "DM3 Standard",
-    category: "av-media",
-    colour: CATEGORY_COLOURS["av-media"],
-    notes:
-      "Requires optional RK-DM3 rack rails. Yamaha recommends reserving 13U for access to the rear connectors.",
-    links: [
-      {
-        label: "Manufacturer specifications",
-        url: "https://faq.yamaha.com/my/s/article/000027724",
-      },
-    ],
-  },
-  {
     slug: "yamaha-dsp-rx-ex",
     u_height: 5,
     manufacturer: "Yamaha",

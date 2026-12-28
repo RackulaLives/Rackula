@@ -64,38 +64,6 @@ export const allenHeathDevices: DeviceType[] = [
     ],
   },
   {
-    slug: "allen-heath-qu-5",
-    u_height: 11,
-    manufacturer: "Allen & Heath",
-    model: "Qu-5",
-    category: "av-media",
-    colour: CATEGORY_COLOURS["av-media"],
-    notes:
-      "Requires the Qu-5 rack-ear kit. Allow access to the rear connectors.",
-    links: [
-      {
-        label: "Manufacturer specifications",
-        url: "https://www.allen-heath.com/content/uploads/2025/06/Qu-5_Qu-5D-Rack-Ear-Fitting-Guide.pdf#page=1",
-      },
-    ],
-  },
-  {
-    slug: "allen-heath-qu-5d",
-    u_height: 11,
-    manufacturer: "Allen & Heath",
-    model: "Qu-5D",
-    category: "av-media",
-    colour: CATEGORY_COLOURS["av-media"],
-    notes:
-      "Dante model. Requires the Qu-5 rack-ear kit. Allow access to the rear connectors.",
-    links: [
-      {
-        label: "Manufacturer specifications",
-        url: "https://www.allen-heath.com/content/uploads/2025/06/Qu-5_Qu-5D-Rack-Ear-Fitting-Guide.pdf#page=1",
-      },
-    ],
-  },
-  {
     slug: "allen-heath-dm0",
     u_height: 4,
     manufacturer: "Allen & Heath",
@@ -566,25 +534,6 @@ export const allenHeathDevices: DeviceType[] = [
       {
         label: "Manufacturer specifications",
         url: "https://www.allen-heath.com/hardware/everything-i-o/dt168/",
-      },
-    ],
-  },
-  {
-    slug: "allen-heath-sq-5",
-    u_height: 12,
-    manufacturer: "Allen & Heath",
-    model: "SQ-5",
-    category: "av-media",
-    colour: CATEGORY_COLOURS["av-media"],
-    notes: "Requires the SQ-5-RK19 kit.",
-    links: [
-      {
-        label: "Manufacturer specifications",
-        url: "https://www.allen-heath.com/content/uploads/2025/06/SQ-5-RK19_fitting_note_AP11178_2.pdf#page=1",
-      },
-      {
-        label: "Product page",
-        url: "https://www.allen-heath.com/hardware/sq/sq-5/",
       },
     ],
   },
