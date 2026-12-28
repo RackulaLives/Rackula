@@ -14,6 +14,7 @@ import {
   open,
   readFile,
   readdir,
+  rename,
   rm,
   stat,
   writeFile,
@@ -273,6 +274,122 @@ describe("temp files left by a crash", () => {
     expect(await readdir(deviceDir)).toEqual(["front.png"]);
     const stored = await getAsset(UUID, "server", "front");
     expect(stored && [...stored.data]).toEqual([...png]);
+  });
+});
+
+describe("a finished save", () => {
+  /** Rename the stored YAML by hand, the way a user might in a file manager. */
+  async function renameByHand(to: string): Promise<void> {
+    const folder = await layoutFolder();
+    await rename(join(folder, "lab.rackula.yaml"), join(folder, to));
+  }
+
+  async function addCopies(...names: string[]): Promise<void> {
+    for (const name of names) {
+      await writeFile(
+        join(await layoutFolder(), name),
+        layoutYaml("Copy", "c"),
+      );
+    }
+  }
+
+  const COPIES = ["a", "m", "z"].map((name) => `${name}.rackula.yaml`);
+
+  // Each case starts from a saved layout called "Lab". Capitals matter because
+  // "Lab.rackula.yaml" and "lab.rackula.yaml" are one file on the default
+  // macOS and Windows disks, and two files on Linux.
+  const CASES: Array<[string, string, () => Promise<void>]> = [
+    ["a plain overwrite", "Lab", async () => {}],
+    ["a name change", "New Lab", async () => {}],
+    ["a capitals-only name change", "LAB", async () => {}],
+    [
+      "a file renamed by hand to capitals",
+      "Lab",
+      () => renameByHand("Lab.rackula.yaml"),
+    ],
+    [
+      "a file renamed by hand to capitals, then a name change",
+      "New Lab",
+      () => renameByHand("Lab.rackula.yaml"),
+    ],
+    [
+      "a file renamed by hand to capitals, with copies beside it",
+      "Lab",
+      async () => {
+        await renameByHand("Lab.rackula.yaml");
+        await addCopies(...COPIES);
+      },
+    ],
+    [
+      "a file renamed by hand to another name",
+      "Lab",
+      () => renameByHand("other.rackula.yaml"),
+    ],
+    [
+      "a file renamed by hand to another name, then a name change",
+      "New Lab",
+      () => renameByHand("other.rackula.yaml"),
+    ],
+    ["copies beside it", "Lab", () => addCopies(...COPIES)],
+    [
+      "a name change with copies beside it",
+      "New Lab",
+      () => addCopies(...COPIES, "NEW-LAB.rackula.yaml"),
+    ],
+  ];
+
+  it.each(CASES)(
+    "can be read and listed after %s",
+    async (_, name, prepare) => {
+      await saveLayout(layoutYaml("Lab", "o"), UUID);
+      await prepare();
+
+      // Twice, because the second save starts from what the first one left.
+      for (const fill of ["n", "m"]) {
+        const saved = await saveLayout(layoutYaml(name, fill), UUID);
+
+        const stored = await getLayout(UUID);
+        expect(stored?.content).toBe(layoutYaml(name, fill));
+        expect(stored?.updatedAt).toBe(saved.updatedAt);
+        expect((await listLayouts()).map((l) => [l.id, l.name])).toEqual([
+          [UUID, name],
+        ]);
+      }
+    },
+  );
+
+  it("never deletes a file under a name Rackula did not give it", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    await renameByHand("Lab.rackula.yaml");
+
+    await saveLayout(layoutYaml("Lab", "n"), UUID);
+
+    // On a case-insensitive disk this path is the layout just saved. On Linux
+    // it is a separate file, so this also fails there if the save deletes by
+    // the name it found in the folder.
+    const path = join(await layoutFolder(), "Lab.rackula.yaml");
+    expect((await stat(path)).isFile()).toBe(true);
+  });
+
+  it("does not overwrite a snapshot whose name differs only in capitals", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const now = spyOn(Date.prototype, "getUTCSeconds").mockReturnValue(7);
+    try {
+      await saveSnapshot(UUID, layoutYaml("Lab", "first"));
+      await renameByHand("Lab.rackula.yaml");
+      await saveSnapshot(UUID, layoutYaml("Lab", "second"));
+    } finally {
+      now.mockRestore();
+    }
+
+    const listed = (await listSnapshots(UUID)) ?? [];
+    const contents = await Promise.all(
+      listed.map(async (s) => await getSnapshot(UUID, s.filename)),
+    );
+    expect(contents.sort()).toEqual([
+      layoutYaml("Lab", "first"),
+      layoutYaml("Lab", "second"),
+    ]);
   });
 });
 

@@ -145,13 +145,22 @@ export async function findFolderByUuid(
   return null;
 }
 
+/** The YAML filename Rackula gives the layout stored in `folderPath`. */
+function generatedYamlFilename(folderPath: string): string {
+  const folderName = basename(folderPath);
+  const uuid = extractUuidFromFolderName(folderName);
+  return buildYamlFilename(folderName.replace(`-${uuid}`, ""));
+}
+
 /**
  * Find the .rackula.yaml file inside a layout folder
  * Returns the filename (not full path) or null if not found.
  *
  * Folder and file are both named after the layout, so the file that matches the
- * folder wins over any copy beside it. Otherwise the first one found is used,
- * such as a file renamed by hand.
+ * folder wins over any copy beside it. An exact match comes first, then one that
+ * differs only in capitals: a case-insensitive disk can keep a file's old
+ * capitals when it is replaced. Otherwise the first one found is used, such as a
+ * file renamed by hand.
  * Skips the "._" sidecars macOS writes beside files on exFAT and network drives.
  */
 async function findYamlInFolder(folderPath: string): Promise<string | null> {
@@ -159,10 +168,13 @@ async function findYamlInFolder(folderPath: string): Promise<string | null> {
   const yamlFiles = files.filter(
     (f) => f.endsWith(".rackula.yaml") && !f.startsWith("._"),
   );
-  const folderName = basename(folderPath);
-  const uuid = extractUuidFromFolderName(folderName);
-  const expected = buildYamlFilename(folderName.replace(`-${uuid}`, ""));
-  return yamlFiles.includes(expected) ? expected : (yamlFiles[0] ?? null);
+  const expected = generatedYamlFilename(folderPath);
+  return (
+    yamlFiles.find((f) => f === expected) ??
+    yamlFiles.find((f) => f.toLowerCase() === expected) ??
+    yamlFiles[0] ??
+    null
+  );
 }
 
 async function fileExists(path: string): Promise<boolean> {
@@ -287,8 +299,9 @@ async function writeSnapshot(
   const timestamp = formatSnapshotTimestamp(new Date());
   let filename = `${baseName}~${timestamp}.yaml`;
   let suffix = 1;
-  const taken = new Set(await readdir(snapshotsDir));
-  while (taken.has(filename)) {
+  // Ask the filesystem rather than comparing listed names, because names that
+  // differ only in capitals can be the same file.
+  while (await fileExists(join(snapshotsDir, filename))) {
     filename = `${baseName}~${timestamp}-${suffix}.yaml`;
     suffix += 1;
   }
@@ -985,7 +998,15 @@ export async function saveLayout(
     // may have done so and then failed here.
     await syncDirectory(getDataDir());
 
-    if (storedYamlFilename && storedYamlFilename !== yamlFilename) {
+    // Remove the old file, but only one that Rackula named itself. Generated
+    // names are lower-case ASCII, so two different ones are never the same file.
+    // A name typed by hand can be: on a case-insensitive disk Lab.rackula.yaml
+    // is the lab.rackula.yaml just written. Such a file is left in place.
+    if (
+      existingFolder &&
+      storedYamlFilename === generatedYamlFilename(existingFolder) &&
+      storedYamlFilename !== yamlFilename
+    ) {
       try {
         await rm(join(folderPath, storedYamlFilename), { force: true });
       } catch (error) {

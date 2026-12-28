@@ -24,8 +24,12 @@ const IS_WINDOWS = process.platform === "win32";
  */
 const TEMP_FILE_PATTERN = /\.[0-9a-f]{8}\.tmp$/;
 
-/** Temp files this process is writing now, so cleanup only removes leftovers. */
-const activeTempFiles = new Set<string>();
+/**
+ * Endings of the temp files this process is writing now, so cleanup only
+ * removes leftovers. Only the random ending is compared, because a disk may list
+ * the rest of the name in another Unicode form than it was written in.
+ */
+const activeTempSuffixes = new Set<string>();
 
 /** Windows refuses to rename over a file that a reader or virus scanner has open. */
 const WINDOWS_BUSY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
@@ -148,11 +152,11 @@ export async function writeFileAtomic(
   data: string | Uint8Array,
   options: AtomicWriteOptions = {},
 ): Promise<Date> {
-  const tempName = `${basename(path)}.${randomUUID().slice(0, 8)}.tmp`;
+  const suffix = `.${randomUUID().slice(0, 8)}.tmp`;
   const dir = dirname(path);
-  const tempPath = join(dir, tempName);
+  const tempPath = join(dir, basename(path) + suffix);
 
-  activeTempFiles.add(tempName);
+  activeTempSuffixes.add(suffix);
   try {
     let mtime: Date;
     const handle = await createTempFile(tempPath, options.replaces ?? path);
@@ -178,7 +182,7 @@ export async function writeFileAtomic(
     await rm(tempPath, { force: true }).catch(() => {});
     throw error;
   } finally {
-    activeTempFiles.delete(tempName);
+    activeTempSuffixes.delete(suffix);
   }
 }
 
@@ -186,7 +190,8 @@ export async function writeFileAtomic(
 export async function removeStaleTempFiles(dir: string): Promise<void> {
   try {
     for (const name of await readdir(dir)) {
-      if (TEMP_FILE_PATTERN.test(name) && !activeTempFiles.has(name)) {
+      const suffix = TEMP_FILE_PATTERN.exec(name)?.[0];
+      if (suffix && !activeTempSuffixes.has(suffix)) {
         await rm(join(dir, name), { force: true });
       }
     }
