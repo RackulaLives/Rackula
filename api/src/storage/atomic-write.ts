@@ -32,7 +32,7 @@ const WINDOWS_BUSY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 const WINDOWS_RENAME_ATTEMPTS = 10;
 
 /** Rename a file over `to`, waiting out short-lived locks on Windows. */
-export async function replaceFile(from: string, to: string): Promise<void> {
+async function replaceFile(from: string, to: string): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       await rename(from, to);
@@ -133,6 +133,8 @@ async function createTempFile(
 }
 
 export interface AtomicWriteOptions {
+  /** File whose mode and owner to keep, when it is not `path` itself. */
+  replaces?: string;
   /** Guarantee the new file's mtime is strictly later than this. */
   newerThanMs?: number;
 }
@@ -153,7 +155,7 @@ export async function writeFileAtomic(
   activeTempFiles.add(tempName);
   try {
     let mtime: Date;
-    const handle = await createTempFile(tempPath, path);
+    const handle = await createTempFile(tempPath, options.replaces ?? path);
     try {
       await handle.writeFile(data);
       const stats = await handle.stat();

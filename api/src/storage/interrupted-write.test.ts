@@ -18,8 +18,9 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   findFolderByUuid,
   getLayout,
@@ -60,6 +61,9 @@ function layoutYaml(name: string, fill: string, size = 16): string {
   return `version: "1.0.0"\nname: ${name}\ndescription: ${fill.repeat(size)}\nracks: []\n`;
 }
 
+/** A layout that names its own UUID, so every migration attempt uses one folder. */
+const MIGRATED_LAYOUT = `${layoutYaml("Lab", "n")}metadata:\n  id: ${UUID}\n  name: Lab\n  schema_version: "1.0"\n`;
+
 /**
  * Run a storage call in a child process that cannot write a file past the size
  * limit. Resolves true when the call completed, false when it was cut short.
@@ -99,6 +103,47 @@ async function layoutFolder(): Promise<string> {
 
 async function filesUnder(dir: string): Promise<string[]> {
   return (await readdir(dir, { recursive: true })).sort();
+}
+
+/** Run `fn`, calling `onSync` before every flush of a file or directory. */
+async function withSync(
+  onSync: (stats: Stats) => void | Promise<void>,
+  fn: () => Promise<void>,
+): Promise<void> {
+  const probe = await open(testDir, "r");
+  const proto = Object.getPrototypeOf(probe) as typeof probe;
+  await probe.close();
+  const realSync = proto.sync;
+  const spy = spyOn(proto, "sync").mockImplementation(async function (
+    this: typeof probe,
+  ) {
+    await onSync(await this.stat());
+    return realSync.call(this);
+  });
+  try {
+    await fn();
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+/** Run `fn`, calling `onSync` with the inode of every directory flushed. */
+async function withDirectorySync(
+  onSync: (inode: number) => void,
+  fn: () => Promise<void>,
+): Promise<void> {
+  await withSync((stats) => {
+    if (stats.isDirectory()) onSync(stats.ino);
+  }, fn);
+}
+
+/** Fail directory flushes, or only those of the folder with `onlyInode`. */
+function failWith(code: string, onlyInode?: number): (inode: number) => void {
+  return (inode) => {
+    if (onlyInode === undefined || inode === onlyInode) {
+      throw Object.assign(new Error(code), { code });
+    }
+  };
 }
 
 describe.skipIf(process.platform === "win32")("interrupted save", () => {
@@ -209,10 +254,7 @@ describe("temp files left by a crash", () => {
     await mkdir(folder);
     await writeFile(join(folder, LEFTOVER), "version: ");
 
-    await saveLayout(
-      `${layoutYaml("Lab", "n")}metadata:\n  id: ${UUID}\n  name: Lab\n  schema_version: "1.0"\n`,
-      "legacy",
-    );
+    await saveLayout(MIGRATED_LAYOUT, "legacy");
 
     expect(await readdir(folder)).toEqual(["lab.rackula.yaml"]);
   });
@@ -255,59 +297,27 @@ describe("snapshots folder", () => {
     expect(await readdir(dir)).not.toContain(`${first!.filename}.deadbeef.tmp`);
   });
 
-  it.skipIf(process.platform === "win32")(
-    "keeps a snapshot inside its folder while writing it",
-    async () => {
-      await saveLayout(layoutYaml("Lab", "o"), UUID);
-      const folder = await layoutFolder();
-      await mkdir(join(folder, "snapshots"));
-      // A write anywhere else in the layout folder now fails.
-      await chmod(folder, 0o500);
-      try {
-        const saved = await saveSnapshot(UUID, layoutYaml("Lab", "s"));
-        expect(await getSnapshot(UUID, saved!.filename)).toBe(
-          layoutYaml("Lab", "s"),
-        );
-      } finally {
-        await chmod(folder, 0o700);
-      }
-    },
-  );
+  it("keeps a snapshot inside its folder while writing it", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const folder = await layoutFolder();
+
+    const tempFiles: string[] = [];
+    await withSync(
+      async (stats) => {
+        if (!stats.isFile()) return;
+        const files = await filesUnder(folder);
+        tempFiles.push(...files.filter((f) => f.endsWith(".tmp")));
+      },
+      async () => {
+        await saveSnapshot(UUID, layoutYaml("Lab", "s"));
+      },
+    );
+
+    expect(tempFiles.map((f) => dirname(f))).toEqual(["snapshots"]);
+  });
 });
 
 describe.skipIf(process.platform === "win32")("directory flush", () => {
-  /** Run `fn`, calling `onSync` with the inode of every directory flushed. */
-  async function withDirectorySync(
-    onSync: (inode: number) => void,
-    fn: () => Promise<void>,
-  ): Promise<void> {
-    const probe = await open(testDir, "r");
-    const proto = Object.getPrototypeOf(probe) as typeof probe;
-    await probe.close();
-    const realSync = proto.sync;
-    const spy = spyOn(proto, "sync").mockImplementation(async function (
-      this: typeof probe,
-    ) {
-      const stats = await this.stat();
-      if (stats.isDirectory()) onSync(stats.ino);
-      return realSync.call(this);
-    });
-    try {
-      await fn();
-    } finally {
-      spy.mockRestore();
-    }
-  }
-
-  /** Fail directory flushes, or only those of the folder with `onlyInode`. */
-  function failWith(code: string, onlyInode?: number): (inode: number) => void {
-    return (inode) => {
-      if (onlyInode === undefined || inode === onlyInode) {
-        throw Object.assign(new Error(code), { code });
-      }
-    };
-  }
-
   it("does not overwrite the layout when its snapshot cannot be flushed", async () => {
     await saveLayout(layoutYaml("Lab", "o"), UUID);
 
@@ -362,6 +372,72 @@ describe.skipIf(process.platform === "win32")("directory flush", () => {
       );
       expect(flushed.has(dataDir)).toBe(true);
     }
+  });
+
+  it("stores a snapshot once when it is retried after its flush failed", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    await saveSnapshot(UUID, layoutYaml("Lab", "first"));
+    const snapshotsDir = await stat(join(await layoutFolder(), "snapshots"));
+    const contents = async () => {
+      const listed = (await listSnapshots(UUID)) ?? [];
+      return await Promise.all(
+        listed.map(async (s) => await getSnapshot(UUID, s.filename)),
+      );
+    };
+
+    for (const save of [
+      () => saveSnapshot(UUID, layoutYaml("Lab", "second")),
+      () => saveLayout(layoutYaml("Lab", "n"), UUID, STALE_ECHO),
+    ]) {
+      await withDirectorySync(failWith("EIO", snapshotsDir.ino), async () => {
+        await expect(save()).rejects.toThrow("EIO");
+      });
+      await save();
+    }
+
+    expect((await contents()).sort()).toEqual(
+      ["first", "second", "o"].map((fill) => layoutYaml("Lab", fill)).sort(),
+    );
+  });
+
+  it("keeps the old or new layout when a name change fails beside a copy with the new name", async () => {
+    const { updatedAt } = await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const dataDir = (await stat(testDir)).ino;
+    await writeFile(
+      join(await layoutFolder(), "new-lab.rackula.yaml"),
+      layoutYaml("Copy", "c"),
+    );
+    const renamed = layoutYaml("New Lab", "n");
+
+    await withDirectorySync(failWith("EIO", dataDir), async () => {
+      await expect(saveLayout(renamed, UUID, updatedAt)).rejects.toThrow("EIO");
+    });
+    expect([layoutYaml("Lab", "o"), renamed]).toContain(
+      (await getLayout(UUID))?.content ?? "",
+    );
+
+    await saveLayout(renamed, UUID, updatedAt);
+    expect((await getLayout(UUID))?.content).toBe(renamed);
+    expect(await listSnapshots(UUID)).toEqual([]);
+  });
+
+  it("keeps images an earlier migration attempt already moved", async () => {
+    await writeFile(join(testDir, "legacy.yaml"), layoutYaml("Lab", "o"));
+    const image = join(testDir, `Lab-${UUID}`, "assets", "server", "front.png");
+    await mkdir(dirname(image), { recursive: true });
+    await writeFile(image, "image");
+    const dataDir = (await stat(testDir)).ino;
+
+    await withDirectorySync(failWith("EIO", dataDir), async () => {
+      await expect(saveLayout(MIGRATED_LAYOUT, "legacy")).rejects.toThrow(
+        "EIO",
+      );
+    });
+
+    expect(await readFile(image, "utf-8")).toBe("image");
+    expect(await readFile(join(testDir, "legacy.yaml"), "utf-8")).toBe(
+      layoutYaml("Lab", "o"),
+    );
   });
 
   it("does not snapshot its own copy when a save is retried after the final flush failed", async () => {
@@ -481,9 +557,28 @@ describe.skipIf(process.platform === "win32")("file mode", () => {
     await chmod(path, 0o660);
 
     await saveLayout(layoutYaml("Lab", "n"), UUID);
-
     expect((await stat(path)).mode & 0o777).toBe(0o660);
+
+    await saveLayout(layoutYaml("New Lab", "n"), UUID);
+    const renamed = join(await layoutFolder(), "new-lab.rackula.yaml");
+    expect((await stat(renamed)).mode & 0o777).toBe(0o660);
   });
+
+  // Root may write to any file, so there is nothing to refuse.
+  it.skipIf(process.getuid?.() === 0)(
+    "refuses to replace a read-only layout",
+    async () => {
+      await saveLayout(layoutYaml("Lab", "o"), UUID);
+      await chmod(join(await layoutFolder(), "lab.rackula.yaml"), 0o444);
+
+      await expect(
+        saveLayout(layoutYaml("Lab", "n"), UUID, STALE_ECHO),
+      ).rejects.toThrow("EACCES");
+
+      expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "o"));
+      expect(await listSnapshots(UUID)).toEqual([]);
+    },
+  );
 
   it("still saves when the filesystem refuses chmod", async () => {
     // Mounts with a fixed owner (CIFS, exFAT, NTFS with uid=) report new files

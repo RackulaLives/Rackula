@@ -15,7 +15,6 @@ import { basename, join } from "node:path";
 import * as yaml from "js-yaml";
 import {
   removeStaleTempFiles,
-  replaceFile,
   syncDirectory,
   writeFileAtomic,
 } from "./atomic-write";
@@ -151,8 +150,8 @@ export async function findFolderByUuid(
  * Returns the filename (not full path) or null if not found.
  *
  * Folder and file are both named after the layout, so the file that matches the
- * folder wins over any copy beside it. Otherwise the first one found is used: a
- * hand-renamed file, or a save that stopped between renaming the two.
+ * folder wins over any copy beside it. Otherwise the first one found is used,
+ * such as a file renamed by hand.
  * Skips the "._" sidecars macOS writes beside files on exFAT and network drives.
  */
 async function findYamlInFolder(folderPath: string): Promise<string | null> {
@@ -222,10 +221,10 @@ function isSnapshotFile(name: string): boolean {
   return SNAPSHOT_NAME_PATTERN.test(name) && !name.startsWith("._");
 }
 
-/**
- * Delete oldest snapshots so at most MAX_SNAPSHOTS_PER_LAYOUT remain
- */
-async function pruneSnapshots(snapshotsDir: string): Promise<void> {
+/** Snapshot filenames in a snapshots folder, newest first. */
+async function snapshotNamesNewestFirst(
+  snapshotsDir: string,
+): Promise<string[]> {
   const entries = await readdir(snapshotsDir, { withFileTypes: true });
   const files: Array<{ name: string; mtimeMs: number }> = [];
   for (const entry of entries) {
@@ -237,8 +236,16 @@ async function pruneSnapshots(snapshotsDir: string): Promise<void> {
   files.sort(
     (a, b) => b.mtimeMs - a.mtimeMs || compareSnapshotNamesDesc(a.name, b.name),
   );
-  for (const file of files.slice(MAX_SNAPSHOTS_PER_LAYOUT)) {
-    await rm(join(snapshotsDir, file.name), { force: true });
+  return files.map((file) => file.name);
+}
+
+/**
+ * Delete oldest snapshots so at most MAX_SNAPSHOTS_PER_LAYOUT remain
+ */
+async function pruneSnapshots(snapshotsDir: string): Promise<void> {
+  const names = await snapshotNamesNewestFirst(snapshotsDir);
+  for (const name of names.slice(MAX_SNAPSHOTS_PER_LAYOUT)) {
+    await rm(join(snapshotsDir, name), { force: true });
   }
 }
 
@@ -246,7 +253,8 @@ async function pruneSnapshots(snapshotsDir: string): Promise<void> {
  * Write a snapshot into {folderPath}/snapshots/{name}~YYYYMMDD-HHMMSS.yaml
  * The base name derives from the stored layout's YAML filename (already
  * sanitized by buildYamlFilename when it was written). Prunes to the
- * MAX_SNAPSHOTS_PER_LAYOUT most recent. Returns the snapshot filename.
+ * MAX_SNAPSHOTS_PER_LAYOUT most recent. Returns the snapshot filename, which is
+ * the newest existing one when its content is the same.
  *
  * Callers must hold the layout lock: it keeps the free-name check and the write
  * together, so concurrent snapshots cannot overwrite each other.
@@ -264,6 +272,17 @@ async function writeSnapshot(
   await mkdir(snapshotsDir, { recursive: true });
   await syncDirectory(folderPath);
   await removeStaleTempFiles(snapshotsDir);
+
+  // A retry after a failed flush finds its snapshot already in place. Storing
+  // it again would push out an older one.
+  const [newest] = await snapshotNamesNewestFirst(snapshotsDir);
+  if (
+    newest !== undefined &&
+    (await readFile(join(snapshotsDir, newest), "utf-8")) === yamlContent
+  ) {
+    await syncDirectory(snapshotsDir);
+    return newest;
+  }
 
   const timestamp = formatSnapshotTimestamp(new Date());
   let filename = `${baseName}~${timestamp}.yaml`;
@@ -688,10 +707,14 @@ async function migrateLegacyLayout(
   const oldAssetsDir = join(dataDir, "assets", oldSlug);
   const newAssetsDir = join(folderPath, "assets");
   let assetsMoved = false;
+  // Rollback may only remove a folder this attempt created. One that was already
+  // there can hold assets an interrupted attempt moved.
+  let removeOnRollback = false;
 
   try {
     // Create new folder
-    await mkdir(folderPath, { recursive: true });
+    const created = await mkdir(folderPath, { recursive: true });
+    removeOnRollback = created !== undefined;
     await removeStaleTempFiles(folderPath);
 
     // Write YAML to new location
@@ -734,14 +757,17 @@ async function migrateLegacyLayout(
           { err: restoreError },
           `Failed to restore legacy assets for ${oldSlug}`,
         );
+        removeOnRollback = false;
       }
     }
 
     // Rollback: remove new folder
-    try {
-      await rm(folderPath, { recursive: true, force: true });
-    } catch {
-      // Best effort cleanup
+    if (removeOnRollback) {
+      try {
+        await rm(folderPath, { recursive: true, force: true });
+      } catch {
+        // Best effort cleanup
+      }
     }
     throw error;
   }
@@ -877,7 +903,9 @@ export async function saveLayout(
         // copy" rather than failing the save.
         let handle;
         try {
-          handle = await open(existingYamlPath, "r");
+          // Write access is needed because replacing a file, unlike writing to
+          // it, would succeed even when the file is read-only.
+          handle = await open(existingYamlPath, "r+");
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
             throw error;
@@ -926,43 +954,47 @@ export async function saveLayout(
       }
     }
 
-    // Handle rename: if the folder name changed (name change), rename the folder
-    if (existingFolder && existingFolder !== folderPath) {
-      // Handle concurrent folder changes gracefully.
-      try {
-        await rename(existingFolder, folderPath);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-          throw error;
-        }
-        isNew = true;
-        storedYamlFilename = undefined;
-      }
+    // Write into the current folder first. When the layout's name changed, the
+    // new file has a new name too, and findYamlInFolder keeps choosing the old
+    // one until the folder is renamed. That rename switches from the old layout
+    // to the new one in a single step, so a crash leaves one or the other.
+    const currentFolder = existingFolder ?? folderPath;
+    const createdFolder = await mkdir(currentFolder, { recursive: true });
+    if (createdFolder !== undefined) {
+      isNew = true;
     }
-
-    // Create folder if it doesn't exist
-    await mkdir(folderPath, { recursive: true });
-    // Not only when this save created or renamed the folder: an earlier save
-    // may have done so and then failed here.
-    await syncDirectory(getDataDir());
-    await removeStaleTempFiles(folderPath);
-
-    // The layout name also names the YAML file. Rename the stored copy rather
-    // than deleting it, so a crash before the write below still leaves one
-    // complete layout. This also runs when only the YAML name is out of date,
-    // because an earlier save may have stopped between the two renames.
-    const yamlPath = join(folderPath, yamlFilename);
-    if (storedYamlFilename && storedYamlFilename !== yamlFilename) {
-      await replaceFile(join(folderPath, storedYamlFilename), yamlPath);
-    }
+    await removeStaleTempFiles(currentFolder);
 
     // Keep mtime strictly newer than the copy this write replaces, so updatedAt
     // is monotonic per layout even when the filesystem clock has not advanced
     // since the previous write. This keeps the echoed-updatedAt divergence
     // check honest under coarse mtime resolution.
-    const mtime = await writeFileAtomic(yamlPath, yamlContent, {
-      newerThanMs: overwrittenMtimeMs,
-    });
+    const mtime = await writeFileAtomic(
+      join(currentFolder, yamlFilename),
+      yamlContent,
+      {
+        newerThanMs: overwrittenMtimeMs,
+        replaces: join(currentFolder, storedYamlFilename ?? yamlFilename),
+      },
+    );
+
+    if (currentFolder !== folderPath) {
+      await rename(currentFolder, folderPath);
+    }
+    // Not only when this save created or renamed the folder: an earlier save
+    // may have done so and then failed here.
+    await syncDirectory(getDataDir());
+
+    if (storedYamlFilename && storedYamlFilename !== yamlFilename) {
+      try {
+        await rm(join(folderPath, storedYamlFilename), { force: true });
+      } catch (error) {
+        logger.warn(
+          { err: error },
+          `Failed to delete stale YAML file "${storedYamlFilename}" in "${folderPath}"`,
+        );
+      }
+    }
     return { id: uuid, isNew, updatedAt: mtime.toISOString() };
   });
 }
