@@ -299,9 +299,12 @@ describe.skipIf(process.platform === "win32")("directory flush", () => {
     }
   }
 
-  function failWith(code: string): () => void {
-    return () => {
-      throw Object.assign(new Error(code), { code });
+  /** Fail directory flushes, or only those of the folder with `onlyInode`. */
+  function failWith(code: string, onlyInode?: number): (inode: number) => void {
+    return (inode) => {
+      if (onlyInode === undefined || inode === onlyInode) {
+        throw Object.assign(new Error(code), { code });
+      }
     };
   }
 
@@ -326,9 +329,30 @@ describe.skipIf(process.platform === "win32")("directory flush", () => {
     expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "n"));
   });
 
-  it("flushes the data folder when a layout folder is created or renamed", async () => {
+  it("does not overwrite the layout when the snapshots folder cannot be flushed", async () => {
+    await saveLayout(layoutYaml("Lab", "o"), UUID);
+    await saveSnapshot(UUID, layoutYaml("Lab", "s"));
+    const snapshotsDir = await stat(join(await layoutFolder(), "snapshots"));
+
+    await withDirectorySync(failWith("EIO", snapshotsDir.ino), async () => {
+      await expect(
+        saveLayout(layoutYaml("Lab", "n"), UUID, STALE_ECHO),
+      ).rejects.toThrow("EIO");
+    });
+
+    expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "o"));
+  });
+
+  it("flushes the data folder again when a save is retried", async () => {
     const dataDir = (await stat(testDir)).ino;
+    // The first name creates the layout folder and the second renames it.
     for (const name of ["Lab", "New Lab"]) {
+      await withDirectorySync(failWith("EIO", dataDir), async () => {
+        await expect(saveLayout(layoutYaml(name, "o"), UUID)).rejects.toThrow(
+          "EIO",
+        );
+      });
+
       const flushed = new Set<number>();
       await withDirectorySync(
         (inode) => flushed.add(inode),
@@ -338,6 +362,21 @@ describe.skipIf(process.platform === "win32")("directory flush", () => {
       );
       expect(flushed.has(dataDir)).toBe(true);
     }
+  });
+
+  it("does not snapshot its own copy when a save is retried after the final flush failed", async () => {
+    const { updatedAt } = await saveLayout(layoutYaml("Lab", "o"), UUID);
+    const folder = await stat(await layoutFolder());
+
+    await withDirectorySync(failWith("EIO", folder.ino), async () => {
+      await expect(
+        saveLayout(layoutYaml("Lab", "n"), UUID, updatedAt),
+      ).rejects.toThrow("EIO");
+    });
+    await saveLayout(layoutYaml("Lab", "n"), UUID, updatedAt);
+
+    expect((await getLayout(UUID))?.content).toBe(layoutYaml("Lab", "n"));
+    expect(await listSnapshots(UUID)).toEqual([]);
   });
 });
 

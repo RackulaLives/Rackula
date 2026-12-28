@@ -767,7 +767,8 @@ async function legacyLayoutExists(slug: string): Promise<boolean> {
  *
  * When `echoedUpdatedAt` (the updatedAt the client last received from the
  * server) differs from the stored copy's current updatedAt, the existing
- * YAML is copied into the layout's snapshots folder before the write.
+ * YAML is copied into the layout's snapshots folder before the write, unless
+ * it is identical to the new content.
  * Last write wins; the save is never rejected.
  *
  * When `options.preCarrierMigration` is set and the layout already exists, the
@@ -888,7 +889,13 @@ export async function saveLayout(
             if (diverged || options?.preCarrierMigration) {
               existingContent = await handle.readFile("utf-8");
             }
-            if (diverged && existingContent !== undefined) {
+            // An identical copy has nothing to lose. This is a client retrying
+            // a save that was written but then reported as failed.
+            if (
+              diverged &&
+              existingContent !== undefined &&
+              existingContent !== yamlContent
+            ) {
               await writeSnapshot(existingFolder, existingContent);
             }
             // Durable one-time pre-carrier-migration backup. Runs against the
@@ -927,9 +934,9 @@ export async function saveLayout(
 
     // Create folder if it doesn't exist
     await mkdir(folderPath, { recursive: true });
-    if (isNew || folderRenamed) {
-      await syncDirectory(getDataDir());
-    }
+    // Not only when this save created or renamed the folder: an earlier save
+    // may have done so and then failed here.
+    await syncDirectory(getDataDir());
     await removeStaleTempFiles(folderPath);
 
     // The layout name also names the YAML file. Rename the stored copy rather
