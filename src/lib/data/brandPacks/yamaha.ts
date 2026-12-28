@@ -4,6 +4,23 @@ import { CATEGORY_COLOURS } from "$lib/types/constants";
 /** Yamaha rack hardware, sourced from manufacturer documentation. */
 export const yamahaDevices: DeviceType[] = [
   {
+    slug: "yamaha-tf-rack",
+    u_height: 3,
+    manufacturer: "Yamaha",
+    model: "TF-RACK",
+    category: "av-media",
+    colour: CATEGORY_COLOURS["av-media"],
+    is_full_depth: true,
+    notes:
+      "Rackmount digital mixer. Chassis depth: 409 mm. Overall width: 480 mm.",
+    links: [
+      {
+        label: "Manufacturer specifications",
+        url: "https://au.yamaha.com/en/audio/portable-pa/products/mixers/tf-rack/specs.html",
+      },
+    ],
+  },
+  {
     slug: "yamaha-rio3224-d3",
     u_height: 5,
     manufacturer: "Yamaha",

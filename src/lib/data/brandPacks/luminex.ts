@@ -38,6 +38,23 @@ export const luminexDevices: DeviceType[] = [
     ],
   },
   {
+    slug: "luminex-gigacore-14r",
+    u_height: 1,
+    manufacturer: "Luminex",
+    model: "GigaCore 14R",
+    category: "network",
+    colour: CATEGORY_COLOURS["network"],
+    is_full_depth: false,
+    notes:
+      "Discontinued model. Chassis depth: 204.3 mm. Overall width: 482 mm.",
+    links: [
+      {
+        label: "Manufacturer specifications",
+        url: "https://www.luminex.be/wp-content/uploads/doccenter/GigaCore_14R_User_Manual-rev-2.8.7.pdf#page=28",
+      },
+    ],
+  },
+  {
     slug: "luminex-gigacore-16i",
     u_height: 1,
     manufacturer: "Luminex",
@@ -119,6 +136,23 @@ export const luminexDevices: DeviceType[] = [
       {
         label: "Manufacturer specifications",
         url: "https://www.luminex.be/products/gigacore/gigacore-20t/",
+      },
+    ],
+  },
+  {
+    slug: "luminex-gigacore-26i",
+    u_height: 1,
+    manufacturer: "Luminex",
+    model: "GigaCore 26i",
+    category: "network",
+    colour: CATEGORY_COLOURS["network"],
+    is_full_depth: false,
+    notes:
+      "Discontinued model. Chassis depth: 270.31 mm. Overall width: 482 mm.",
+    links: [
+      {
+        label: "Manufacturer specifications",
+        url: "https://www.luminex.be/wp-content/uploads/doccenter/User-Manual_GigaCore-26i_rev-2.8.8.pdf#page=38",
       },
     ],
   },
