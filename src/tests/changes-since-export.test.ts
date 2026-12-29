@@ -46,6 +46,20 @@ describe("changesSinceExport", () => {
     expect(store.changesSinceExport).toBeGreaterThan(0);
   });
 
+  it("counts an undo or redo after an export as a change", () => {
+    const store = getLayoutStore();
+    const rack = store.addRack("Before", 42)!;
+    store.updateRackRecorded(rack.id, { name: "After" });
+
+    store.markExported();
+    store.undo();
+    expect(store.changesSinceExport).toBeGreaterThan(0);
+
+    store.markExported();
+    store.redo();
+    expect(store.changesSinceExport).toBeGreaterThan(0);
+  });
+
   it("does not reset on markClean", () => {
     const store = getLayoutStore();
     store.markDirty();

@@ -34,6 +34,7 @@ export {
   type ModeFlip,
 } from "./working-copy";
 export {
+  beginLoad,
   finalizeLayoutLoad,
   loadFromApi,
   loadFromFile,
@@ -110,6 +111,7 @@ export {
   type PersistResult,
 } from "./browser-workspace-persist";
 export {
+  getTabId,
   getTwinTabGuard,
   setForeignWriteNotifier,
   type TwinTabGuard,

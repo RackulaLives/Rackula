@@ -112,6 +112,24 @@ case "$rackula_env" in
     ;;
 esac
 
+# Extra git hosts -- origins git sync may connect to besides the built-in ones.
+# RACKULA_GIT_HOSTS: space- or comma-separated, e.g. "https://git.homelab.local".
+# Each entry is matched against a strict origin pattern before it reaches the
+# nginx config and the Content-Security-Policy. Wildcards are rejected.
+git_hosts=""
+set -f
+for git_host in $(printf '%s' "${RACKULA_GIT_HOSTS:-}" | tr ',' ' '); do
+  git_host="${git_host%/}"
+  if printf '%s' "$git_host" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?$'; then
+    git_hosts="$git_hosts $git_host"
+  else
+    echo "WARN: Ignoring '$git_host' in RACKULA_GIT_HOSTS (expected an origin like https://git.example.com)" >&2
+  fi
+done
+set +f
+RACKULA_GIT_HOSTS="$git_hosts"
+export RACKULA_GIT_HOSTS
+
 mkdir -p /tmp/rackula-config
 if [ "$rackula_env" = "dev" ]; then
   printf 'window.__RACKULA_CONFIG__ = { storage: "%s", env: "dev" };\n' "$storage_mode" >/tmp/rackula-config/config.js

@@ -63,6 +63,9 @@ import {
   getBugReportUrl,
 } from "$lib/utils/help-links";
 
+// Git sync is opt-in, so its code loads on first use (#627).
+const loadGitSync = () => import("$lib/git-sync/sync.svelte");
+
 export type ActionDispatch = Record<ActionId, () => void | Promise<void>>;
 
 /** True when the event matches any command-palette binding (Ctrl/Cmd+K). */
@@ -194,6 +197,13 @@ export function createActionDispatch(): ActionDispatch {
     share: handleShare,
     load: handleLoad,
     "view-yaml": handleOpenYamlEditor,
+    "git-save": async () => (await loadGitSync()).saveToGit(),
+    // Replaces the working copy, so the read-only lock applies here too.
+    "git-load": async () => {
+      if (getUIStore().readOnly) return;
+      await (await loadGitSync()).loadFromGit();
+    },
+    "git-settings": async () => (await loadGitSync()).openGitSettings(),
     // Resetting to a new layout replaces the working copy, so confirm first when
     // the current layout is not durably persisted. The signal is storage-mode
     // aware (#2801): in server mode a successful server save clears isDirty, so
