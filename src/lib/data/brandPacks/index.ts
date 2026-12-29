@@ -34,6 +34,10 @@ import { lenovoDevices } from "./lenovo";
 import { cyberpowerDevices } from "./cyberpower";
 import { netgateDevices } from "./netgate";
 import { blackmagicdesignDevices } from "./blackmagicdesign";
+import { shureDevices } from "./shure";
+import { luminexDevices } from "./luminex";
+import { yamahaDevices } from "./yamaha";
+import { allenHeathDevices } from "./allen-heath";
 import { deskpiDevices } from "./deskpi";
 import { kwsDevices } from "./kws";
 import { acInfinityDevices } from "./ac-infinity";
@@ -150,6 +154,15 @@ const BRAND_PACK_REGISTRY: ReadonlyArray<
     title: "Blackmagic Design",
     devices: blackmagicdesignDevices,
     icon: "blackmagicdesign",
+  },
+  { id: "shure", title: "Shure", devices: shureDevices, icon: "shure" },
+  { id: "luminex", title: "Luminex", devices: luminexDevices, icon: "luminex" },
+  { id: "yamaha", title: "Yamaha", devices: yamahaDevices, icon: "yamaha" },
+  {
+    id: "allen-heath",
+    title: "Allen & Heath",
+    devices: allenHeathDevices,
+    icon: "allen-heath",
   },
   // Homelab Accessories
   { id: "deskpi", title: "DeskPi", devices: deskpiDevices, icon: "deskpi" },

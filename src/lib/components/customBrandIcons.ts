@@ -46,3 +46,10 @@ export const vertivPath = "M2 3 L12 21 L22 3 H17 L12 14 L7 3 Z";
 
 // KWS - simplified "K" monogram for brand section icon
 export const kwsPath = "M4 3 H8 V10 L15 3 H20 L11 12 L20 21 H15 L8 14 V21 H4 Z";
+
+// Letter monograms for the AV manufacturer sections.
+export const shurePath = "M5 4H19V7H8V10.5H19V20H5V17H16V13.5H5Z";
+export const luminexPath = "M6 4H9V17H19V20H6Z";
+export const yamahaPath = "M4 4H7.5L12 11L16.5 4H20L13.5 14V20H10.5V14Z";
+export const allenHeathPath =
+  "M1 19L5 5H8L12 19H9.2L8.4 16H4.6L3.8 19ZM5.3 13.5H7.7L6.5 9ZM14 5H16.5V10.8H20V5H22.5V19H20V13.3H16.5V19H14Z";

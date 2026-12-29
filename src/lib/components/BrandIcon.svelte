@@ -38,6 +38,10 @@
     eatonPath,
     vertivPath,
     kwsPath,
+    shurePath,
+    luminexPath,
+    yamahaPath,
+    allenHeathPath,
   } from "./customBrandIcons";
 
   interface Props {
@@ -82,6 +86,10 @@
     eaton: { path: eatonPath, hex: "FFFFFF" },
     vertiv: { path: vertivPath, hex: "FFFFFF" },
     kws: { path: kwsPath, hex: "FFFFFF" },
+    shure: { path: shurePath, hex: "FFFFFF" },
+    luminex: { path: luminexPath, hex: "FFFFFF" },
+    yamaha: { path: yamahaPath, hex: "FFFFFF" },
+    "allen-heath": { path: allenHeathPath, hex: "FFFFFF" },
   };
 
   const icon = $derived(slug ? iconMap[slug] : undefined);
