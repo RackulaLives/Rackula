@@ -71,7 +71,10 @@ export const extremeDevices: DeviceType[] = [
     category: "network",
     interfaces: [
       ...ports(1, 24, "100base-tx"),
-      ...ports(25, 26, "1000base-x-sfp"),
+      // Ports 25-26 are combination RJ45/SFP ports.
+      ...ports(25, 26, "1000base-t"),
+      { name: "SFP 25", type: "1000base-x-sfp" },
+      { name: "SFP 26", type: "1000base-x-sfp" },
       { name: "Mgmt", type: "1000base-t", mgmt_only: true },
       consolePort(),
     ],
@@ -113,9 +116,17 @@ export const extremeDevices: DeviceType[] = [
     category: "network",
     interfaces: [
       { name: "Mgmt-port", type: "1000base-t", mgmt_only: true },
-      ...ports(1, 44, "1000base-t", POE_AT),
-      ...ports(45, 48, "1000base-x-sfp", POE_AT),
-      ...ports(49, 52, "10gbase-x-sfpp"),
+      ...ports(1, 48, "1000base-t", POE_AT),
+      // Front combo ports 45-48 pair copper with SFP cages.
+      { name: "SFP 45", type: "1000base-x-sfp" },
+      { name: "SFP 46", type: "1000base-x-sfp" },
+      { name: "SFP 47", type: "1000base-x-sfp" },
+      { name: "SFP 48", type: "1000base-x-sfp" },
+      // Rear ports 49-52 are SFP+; 51-52 are also copper combo ports.
+      ...ports(49, 50, "10gbase-x-sfpp"),
+      ...ports(51, 52, "1000base-t"),
+      { name: "SFP+ 51", type: "10gbase-x-sfpp" },
+      { name: "SFP+ 52", type: "10gbase-x-sfpp" },
       consolePort(),
     ],
     power_ports: [c14Power("PSU1", 961), { name: "RPS1", type: "dc-terminal" }],
@@ -151,8 +162,12 @@ export const extremeDevices: DeviceType[] = [
     category: "network",
     interfaces: [
       { name: "Mgmt-port", type: "1000base-t", mgmt_only: true },
-      ...ports(1, 12, "10gbase-t"),
-      ...ports(13, 16, "10gbase-x-sfpp"),
+      ...ports(1, 16, "10gbase-t"),
+      // Ports 13-16 are combination copper/SFP+ ports.
+      { name: "SFP+ 13", type: "10gbase-x-sfpp" },
+      { name: "SFP+ 14", type: "10gbase-x-sfpp" },
+      { name: "SFP+ 15", type: "10gbase-x-sfpp" },
+      { name: "SFP+ 16", type: "10gbase-x-sfpp" },
       consolePort(),
     ],
   },
