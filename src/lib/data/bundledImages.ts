@@ -455,6 +455,12 @@ import eatonTrippLiteSmart1500rmxl2uaRear from "$lib/assets/device-images/eaton/
 import eatonTrippLiteSmart2200crmxlFront from "$lib/assets/device-images/eaton/eaton-tripp-lite-smart2200crmxl.front.webp";
 import eatonTrippLiteSmart2200crmxlRear from "$lib/assets/device-images/eaton/eaton-tripp-lite-smart2200crmxl.rear.webp";
 
+// ENTRUST images
+import entrustNshield5cFront from "$lib/assets/device-images/entrust/entrust-nshield-5c.front.webp";
+import entrustNshield5cRear from "$lib/assets/device-images/entrust/entrust-nshield-5c.rear.webp";
+import entrustNshield5c10gFront from "$lib/assets/device-images/entrust/entrust-nshield-5c-10g.front.webp";
+import entrustNshield5c10gRear from "$lib/assets/device-images/entrust/entrust-nshield-5c-10g.rear.webp";
+
 // FORTINET images
 import fortinetFaz3700gFront from "$lib/assets/device-images/fortinet/fortinet-faz-3700g.front.webp";
 import fortinetFaz3700gRear from "$lib/assets/device-images/fortinet/fortinet-faz-3700g.rear.webp";
@@ -1696,6 +1702,16 @@ const BUNDLED_IMAGES: Record<string, BundledImageSet> = {
   "eaton-tripp-lite-smart2200crmxl": {
     front: eatonTrippLiteSmart2200crmxlFront,
     rear: eatonTrippLiteSmart2200crmxlRear,
+  },
+
+  // ENTRUST
+  "entrust-nshield-5c": {
+    front: entrustNshield5cFront,
+    rear: entrustNshield5cRear,
+  },
+  "entrust-nshield-5c-10g": {
+    front: entrustNshield5c10gFront,
+    rear: entrustNshield5c10gRear,
   },
 
   // FORTINET

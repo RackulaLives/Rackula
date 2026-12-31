@@ -46,3 +46,6 @@ export const vertivPath = "M2 3 L12 21 L22 3 H17 L12 14 L7 3 Z";
 
 // KWS - simplified "K" monogram for brand section icon
 export const kwsPath = "M4 3 H8 V10 L15 3 H20 L11 12 L20 21 H15 L8 14 V21 H4 Z";
+
+// Entrust - simplified "E" monogram for brand section icon
+export const entrustPath = "M5 3 H19 V7 H9 V10 H17 V14 H9 V17 H19 V21 H5 Z";

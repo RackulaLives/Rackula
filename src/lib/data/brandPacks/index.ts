@@ -48,6 +48,7 @@ import { beelinkDevices } from "./beelink";
 import { raspberryPiDevices } from "./raspberry-pi";
 import { zimaDevices } from "./zima";
 import { ibmDevices } from "./ibm";
+import { entrustDevices } from "./entrust";
 
 /**
  * Brand section data structure
@@ -144,6 +145,12 @@ const BRAND_PACK_REGISTRY: ReadonlyArray<
   { id: "lenovo", title: "Lenovo", devices: lenovoDevices, icon: "lenovo" },
   { id: "ibm", title: "IBM", devices: ibmDevices, icon: "ibm" },
   { id: "apple", title: "Apple", devices: appleDevices, icon: "apple" },
+  {
+    id: "entrust",
+    title: "Entrust",
+    devices: entrustDevices,
+    icon: "entrust",
+  },
   // AV/Media
   {
     id: "blackmagicdesign",
