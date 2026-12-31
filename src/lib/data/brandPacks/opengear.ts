@@ -18,7 +18,7 @@ function serialPorts(
   return Array.from({ length: count }, (_, i) => ({
     name: `Port ${start + i}`,
     type: "rs-232",
-    direction: "output",
+    direction: "bidirectional",
     position,
   }));
 }
