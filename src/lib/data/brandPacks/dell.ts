@@ -750,7 +750,9 @@ export const dellDevices: DeviceType[] = [
 
   // Dell PowerSwitch family: campus/access and data-center switches.
   // Port layouts and counts follow the Dell installation/setup guides for each
-  // series; all of these chassis are full depth on rails.
+  // series. All are full-depth chassis; the S4112F-ON is a 209 mm half-width
+  // 1U switch and therefore keeps slot_width: 1 (it mounts in a carrier).
+
   {
     slug: "dell-powerswitch-s4048-on",
     u_height: 1,
@@ -914,16 +916,16 @@ export const dellDevices: DeviceType[] = [
     front_image: true,
     rear_image: true,
     interfaces: [
-      ...ports("Ethernet 1/", 1, 24, "10gbase-x-sfpp"),
-      { name: "Ethernet 1/25", type: "100gbase-x-qsfp28" },
-      { name: "Ethernet 1/26", type: "100gbase-x-qsfp28" },
-      { name: "Ethernet 1/27", type: "40gbase-x-qsfpp" },
-      { name: "Ethernet 1/28", type: "40gbase-x-qsfpp" },
-      { name: "Ethernet 1/29", type: "100gbase-x-qsfp28" },
-      { name: "Ethernet 1/30", type: "100gbase-x-qsfp28" },
-      ...ports("Ethernet 1/", 31, 54, "10gbase-x-sfpp"),
+      ...ports("Ethernet 1/1/", 1, 24, "10gbase-x-sfpp"),
+      { name: "Ethernet 1/1/25", type: "100gbase-x-qsfp28" },
+      { name: "Ethernet 1/1/26", type: "100gbase-x-qsfp28" },
+      { name: "Ethernet 1/1/27", type: "40gbase-x-qsfpp" },
+      { name: "Ethernet 1/1/28", type: "40gbase-x-qsfpp" },
+      { name: "Ethernet 1/1/29", type: "100gbase-x-qsfp28" },
+      { name: "Ethernet 1/1/30", type: "100gbase-x-qsfp28" },
+      ...ports("Ethernet 1/1/", 31, 54, "10gbase-x-sfpp"),
       {
-        name: "Management1",
+        name: "mgmt 1/1/1",
         type: "1000base-t",
         mgmt_only: true,
         position: "rear",
@@ -946,16 +948,16 @@ export const dellDevices: DeviceType[] = [
     front_image: true,
     rear_image: true,
     interfaces: [
-      ...ports("Ethernet 1/", 1, 24, "10gbase-t"),
-      { name: "Ethernet 1/25", type: "100gbase-x-qsfp28" },
-      { name: "Ethernet 1/26", type: "100gbase-x-qsfp28" },
-      { name: "Ethernet 1/27", type: "40gbase-x-qsfpp" },
-      { name: "Ethernet 1/28", type: "40gbase-x-qsfpp" },
-      { name: "Ethernet 1/29", type: "100gbase-x-qsfp28" },
-      { name: "Ethernet 1/30", type: "100gbase-x-qsfp28" },
-      ...ports("Ethernet 1/", 31, 54, "10gbase-t"),
+      ...ports("Ethernet 1/1/", 1, 24, "10gbase-t"),
+      { name: "Ethernet 1/1/25", type: "100gbase-x-qsfp28" },
+      { name: "Ethernet 1/1/26", type: "100gbase-x-qsfp28" },
+      { name: "Ethernet 1/1/27", type: "40gbase-x-qsfpp" },
+      { name: "Ethernet 1/1/28", type: "40gbase-x-qsfpp" },
+      { name: "Ethernet 1/1/29", type: "100gbase-x-qsfp28" },
+      { name: "Ethernet 1/1/30", type: "100gbase-x-qsfp28" },
+      ...ports("Ethernet 1/1/", 31, 54, "10gbase-t"),
       {
-        name: "Management1",
+        name: "mgmt 1/1/1",
         type: "1000base-t",
         mgmt_only: true,
         position: "rear",
@@ -1040,6 +1042,7 @@ export const dellDevices: DeviceType[] = [
       }),
       consolePort("front"),
       usbConsole("front"),
+      usbPort("front"),
     ],
     power_ports: dualPsus(),
   },
@@ -1064,6 +1067,7 @@ export const dellDevices: DeviceType[] = [
         position: "front",
       },
       consolePort("front"),
+      usbPort("front"),
     ],
     power_ports: dualPsus(),
   },
@@ -1091,6 +1095,10 @@ export const dellDevices: DeviceType[] = [
         label: "Combo RJ45/SFP",
       },
       ...ports("Te1/0/", 1, 2, "10gbase-x-sfpp"),
+      ...ports("Tw1/0/", 1, 2, "other", {
+        position: "rear",
+        label: "Mini-SAS stacking",
+      }),
       {
         name: "out-of-band",
         type: "1000base-t",
@@ -1147,7 +1155,7 @@ export const dellDevices: DeviceType[] = [
       ...ports("Tw1/0/", 1, 4, "25gbase-x-sfp28"),
       ...ports("Fo1/0/", 1, 2, "40gbase-x-qsfpp", { position: "rear" }),
       {
-        name: "mgmt 1/1/1",
+        name: "out-of-band",
         type: "1000base-t",
         mgmt_only: true,
         position: "front",
