@@ -38,6 +38,7 @@
     eatonPath,
     vertivPath,
     kwsPath,
+    extremePath,
   } from "./customBrandIcons";
 
   interface Props {
@@ -82,6 +83,7 @@
     eaton: { path: eatonPath, hex: "FFFFFF" },
     vertiv: { path: vertivPath, hex: "FFFFFF" },
     kws: { path: kwsPath, hex: "FFFFFF" },
+    extreme: { path: extremePath, hex: "FFFFFF" },
   };
 
   const icon = $derived(slug ? iconMap[slug] : undefined);

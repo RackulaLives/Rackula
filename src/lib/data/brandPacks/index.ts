@@ -48,6 +48,7 @@ import { beelinkDevices } from "./beelink";
 import { raspberryPiDevices } from "./raspberry-pi";
 import { zimaDevices } from "./zima";
 import { ibmDevices } from "./ibm";
+import { extremeDevices } from "./extreme";
 
 /**
  * Brand section data structure
@@ -114,6 +115,12 @@ const BRAND_PACK_REGISTRY: ReadonlyArray<
   },
   { id: "netgate", title: "Netgate", devices: netgateDevices, icon: "netgate" },
   { id: "fs", title: "FS.COM", devices: fsDevices, icon: "fs" },
+  {
+    id: "extreme",
+    title: "Extreme Networks",
+    devices: extremeDevices,
+    icon: "extreme",
+  },
   // Storage
   {
     id: "synology",
