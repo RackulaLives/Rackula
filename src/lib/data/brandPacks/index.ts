@@ -48,6 +48,7 @@ import { beelinkDevices } from "./beelink";
 import { raspberryPiDevices } from "./raspberry-pi";
 import { zimaDevices } from "./zima";
 import { ibmDevices } from "./ibm";
+import { opengearDevices } from "./opengear";
 
 /**
  * Brand section data structure
@@ -114,6 +115,13 @@ const BRAND_PACK_REGISTRY: ReadonlyArray<
   },
   { id: "netgate", title: "Netgate", devices: netgateDevices, icon: "netgate" },
   { id: "fs", title: "FS.COM", devices: fsDevices, icon: "fs" },
+  // Console Servers
+  {
+    id: "opengear",
+    title: "Opengear",
+    devices: opengearDevices,
+    icon: "opengear",
+  },
   // Storage
   {
     id: "synology",

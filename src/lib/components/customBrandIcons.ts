@@ -46,3 +46,7 @@ export const vertivPath = "M2 3 L12 21 L22 3 H17 L12 14 L7 3 Z";
 
 // KWS - simplified "K" monogram for brand section icon
 export const kwsPath = "M4 3 H8 V10 L15 3 H20 L11 12 L20 21 H15 L8 14 V21 H4 Z";
+
+// Opengear - simplified ring/"O" monogram for brand section icon
+export const opengearPath =
+  "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z";
