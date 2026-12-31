@@ -47,6 +47,6 @@ export const vertivPath = "M2 3 L12 21 L22 3 H17 L12 14 L7 3 Z";
 // KWS - simplified "K" monogram for brand section icon
 export const kwsPath = "M4 3 H8 V10 L15 3 H20 L11 12 L20 21 H15 L8 14 V21 H4 Z";
 
-// Entrust - hexagon mark with a stylized "E" for brand section icon
+// Entrust - hexagon mark with slanted "E" bars for brand section icon
 export const entrustPath =
-  "M12 1 L21.53 6.5 L21.53 17.5 L12 23 L2.47 17.5 L2.47 6.5 Z M4.12 7.45 L4.12 16.55 L12 21.1 L19.88 16.55 L19.88 7.45 L12 2.9 Z M12 4.4 L18.58 8.2 L18.58 15.8 L12 19.6 L5.42 15.8 L5.42 8.2 Z M11.2 9 L11.2 10.6 L18.6 10.6 L18.6 9 Z M11.2 12.8 L11.2 14.4 L18.6 14.4 L18.6 12.8 Z";
+  "M12 1 L21.53 6.5 L21.53 17.5 L12 23 L2.47 17.5 L2.47 6.5 Z M12 2.76 L4 7.38 L4 16.62 L12 21.24 L20 16.62 L20 7.38 Z M12 4.5 L18.49 8.25 L18.49 15.75 L12 19.5 L5.51 15.75 L5.51 8.25 Z M13.43 12.43 L13.43 13.96 L18.49 11.15 L18.49 9.61 Z M13.43 15.5 L13.43 17.03 L18.49 14.3 L18.49 12.75 Z";
