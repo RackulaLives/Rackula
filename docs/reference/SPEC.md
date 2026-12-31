@@ -117,7 +117,7 @@ Legacy layouts and share links that used fractional rail positions are adapted o
 
 ### Interface Data
 
-Device types can define `interfaces[]` port templates (see [SCHEMA.md](./SCHEMA.md) for the `InterfaceTemplate` shape). Interface data is optional; most starter and brand-pack devices are visual-only today. A few brand packs (for example Opengear) carry interface data; broader brand-pack population is tracked as deferred follow-up work (#260).
+Device types can define `interfaces[]` port templates (see [SCHEMA.md](./SCHEMA.md) for the `InterfaceTemplate` shape). Interface data is optional; most starter and brand-pack devices are visual-only today. The Opengear brand pack currently carries interface data; broader brand-pack population is tracked as deferred follow-up work (#260).
 
 Starter library devices (`src/lib/data/starterLibrary.ts`) that ship with interface data:
 
