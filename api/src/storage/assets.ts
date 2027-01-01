@@ -9,17 +9,9 @@
  * the same chokepoint without importing node:fs. This module is the filesystem
  * implementation, used by the filesystem storage driver.
  */
-import {
-  readFile,
-  writeFile,
-  unlink,
-  mkdir,
-  readdir,
-  stat,
-  rename,
-} from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { readFile, unlink, mkdir, readdir, stat } from "node:fs/promises";
 import { join, dirname } from "node:path";
+import { removeStaleTempFiles, writeFileAtomic } from "./atomic-write";
 import { getLayoutAssetsDir } from "./filesystem";
 import {
   ALLOWED_EXTS,
@@ -97,40 +89,24 @@ export async function saveAsset(
   // Ensure directory exists (creates assets/ and device folder only when needed)
   await mkdir(dirname(assetPath), { recursive: true });
 
-  // Use atomic write pattern: write to unique temp file, then rename
-  // Unique suffix prevents races when concurrent writes target the same asset
-  const tempPath = `${assetPath}.${randomUUID().slice(0, 8)}.tmp`;
-  try {
-    // Write to temp file
-    await writeFile(tempPath, Buffer.from(data));
+  await removeStaleTempFiles(dirname(assetPath));
+  await writeFileAtomic(assetPath, new Uint8Array(data));
 
-    // Atomically replace the target file
-    await rename(tempPath, assetPath);
-
-    // Clean up old extensions after successful write
-    for (const oldExt of ALLOWED_EXTS) {
-      if (oldExt !== ext) {
-        try {
-          const oldPath = await buildAssetPath(
-            layoutId,
-            deviceSlug,
-            face,
-            oldExt,
-          );
-          await unlink(oldPath);
-        } catch {
-          // Ignore if doesn't exist
-        }
+  // Clean up old extensions after successful write
+  for (const oldExt of ALLOWED_EXTS) {
+    if (oldExt !== ext) {
+      try {
+        const oldPath = await buildAssetPath(
+          layoutId,
+          deviceSlug,
+          face,
+          oldExt,
+        );
+        await unlink(oldPath);
+      } catch {
+        // Ignore if doesn't exist
       }
     }
-  } catch (error) {
-    // Clean up temp file on error
-    try {
-      await unlink(tempPath);
-    } catch {
-      // Ignore cleanup errors
-    }
-    throw error;
   }
 }
 

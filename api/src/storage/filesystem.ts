@@ -3,17 +3,23 @@
  * Uses folder-per-layout structure: {DATA_DIR}/{Name}-{UUID}/{name}.rackula.yaml
  */
 import {
+  access,
+  constants,
   readdir,
   readFile,
-  writeFile,
   stat,
   mkdir,
   open,
   rm,
   rename,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import * as yaml from "js-yaml";
+import {
+  removeStaleTempFiles,
+  syncDirectory,
+  writeFileAtomic,
+} from "./atomic-write";
 import { SNAPSHOT_NAME_PATTERN } from "./snapshot-name";
 import { countLayoutsInDir, countAssetsInDir } from "./quota";
 import {
@@ -37,7 +43,7 @@ const MAX_SNAPSHOTS_PER_LAYOUT = 5;
 /**
  * Filename of the one-time durable pre-carrier-migration backup, stored at the
  * layout folder root (outside snapshots/, so it is never pruned). Written once
- * via exclusive create on the first migrating save and read back by
+ * on the first migrating save and read back by
  * {@link getPreCarrierBackup}.
  */
 export const PRE_CARRIER_BACKUP_FILENAME = "pre-carrier-backup.yaml";
@@ -141,14 +147,48 @@ export async function findFolderByUuid(
   return null;
 }
 
+/** The YAML filename Rackula gives the layout stored in `folderPath`. */
+function generatedYamlFilename(folderPath: string): string {
+  const folderName = basename(folderPath);
+  const uuid = extractUuidFromFolderName(folderName);
+  return buildYamlFilename(folderName.replace(`-${uuid}`, ""));
+}
+
 /**
  * Find the .rackula.yaml file inside a layout folder
- * Returns the filename (not full path) or null if not found
+ * Returns the filename (not full path) or null if not found.
+ *
+ * Folder and file are both named after the layout, so the file that matches the
+ * folder wins over any copy beside it. An exact match comes first, then one that
+ * differs only in capitals: a case-insensitive disk can keep a file's old
+ * capitals when it is replaced. Otherwise the first one found is used, such as a
+ * file renamed by hand.
+ * Skips the "._" sidecars macOS writes beside files on exFAT and network drives.
  */
 async function findYamlInFolder(folderPath: string): Promise<string | null> {
   const files = await readdir(folderPath);
-  const yamlFile = files.find((f) => f.endsWith(".rackula.yaml"));
-  return yamlFile ?? null;
+  const yamlFiles = files.filter(
+    (f) => f.endsWith(".rackula.yaml") && !f.startsWith("._"),
+  );
+  const expected = generatedYamlFilename(folderPath);
+  return (
+    yamlFiles.find((f) => f === expected) ??
+    yamlFiles.find((f) => f.toLowerCase() === expected) ??
+    yamlFiles[0] ??
+    null
+  );
+}
+
+async function fileExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /**
@@ -188,13 +228,21 @@ function compareSnapshotNamesDesc(a: string, b: string): number {
 }
 
 /**
- * Delete oldest snapshots so at most MAX_SNAPSHOTS_PER_LAYOUT remain
+ * True for snapshot files, false for anything else in snapshots/: temp files
+ * and the "._" sidecars macOS writes on exFAT and network drives.
  */
-async function pruneSnapshots(snapshotsDir: string): Promise<void> {
+function isSnapshotFile(name: string): boolean {
+  return SNAPSHOT_NAME_PATTERN.test(name) && !name.startsWith("._");
+}
+
+/** Snapshot filenames in a snapshots folder, newest first. */
+async function snapshotNamesNewestFirst(
+  snapshotsDir: string,
+): Promise<string[]> {
   const entries = await readdir(snapshotsDir, { withFileTypes: true });
   const files: Array<{ name: string; mtimeMs: number }> = [];
   for (const entry of entries) {
-    if (!entry.isFile()) continue;
+    if (!entry.isFile() || !isSnapshotFile(entry.name)) continue;
     const stats = await stat(join(snapshotsDir, entry.name));
     files.push({ name: entry.name, mtimeMs: stats.mtimeMs });
   }
@@ -202,8 +250,16 @@ async function pruneSnapshots(snapshotsDir: string): Promise<void> {
   files.sort(
     (a, b) => b.mtimeMs - a.mtimeMs || compareSnapshotNamesDesc(a.name, b.name),
   );
-  for (const file of files.slice(MAX_SNAPSHOTS_PER_LAYOUT)) {
-    await rm(join(snapshotsDir, file.name), { force: true });
+  return files.map((file) => file.name);
+}
+
+/**
+ * Delete oldest snapshots so at most MAX_SNAPSHOTS_PER_LAYOUT remain
+ */
+async function pruneSnapshots(snapshotsDir: string): Promise<void> {
+  const names = await snapshotNamesNewestFirst(snapshotsDir);
+  for (const name of names.slice(MAX_SNAPSHOTS_PER_LAYOUT)) {
+    await rm(join(snapshotsDir, name), { force: true });
   }
 }
 
@@ -211,7 +267,11 @@ async function pruneSnapshots(snapshotsDir: string): Promise<void> {
  * Write a snapshot into {folderPath}/snapshots/{name}~YYYYMMDD-HHMMSS.yaml
  * The base name derives from the stored layout's YAML filename (already
  * sanitized by buildYamlFilename when it was written). Prunes to the
- * MAX_SNAPSHOTS_PER_LAYOUT most recent. Returns the snapshot filename.
+ * MAX_SNAPSHOTS_PER_LAYOUT most recent. Returns the snapshot filename, which is
+ * the newest existing one when its content is the same.
+ *
+ * Callers must hold the layout lock: it keeps the free-name check and the write
+ * together, so concurrent snapshots cannot overwrite each other.
  */
 async function writeSnapshot(
   folderPath: string,
@@ -224,27 +284,35 @@ async function writeSnapshot(
 
   const snapshotsDir = join(folderPath, SNAPSHOTS_DIR);
   await mkdir(snapshotsDir, { recursive: true });
+  await syncDirectory(folderPath);
+  await removeStaleTempFiles(snapshotsDir);
+
+  // A retry after a failed flush finds its snapshot already in place. Storing
+  // it again would push out an older one.
+  const [newest] = await snapshotNamesNewestFirst(snapshotsDir);
+  if (newest !== undefined) {
+    // One that cannot be read counts as different, so it never blocks a save.
+    const newestContent = await readFile(
+      join(snapshotsDir, newest),
+      "utf-8",
+    ).catch(() => null);
+    if (newestContent === yamlContent) {
+      await syncDirectory(snapshotsDir);
+      await pruneSnapshots(snapshotsDir);
+      return newest;
+    }
+  }
 
   const timestamp = formatSnapshotTimestamp(new Date());
   let filename = `${baseName}~${timestamp}.yaml`;
   let suffix = 1;
-  // Exclusive create (wx) makes the existence check and the write one
-  // atomic step so concurrent snapshot writes cannot overwrite each other.
-  for (;;) {
-    try {
-      await writeFile(join(snapshotsDir, filename), yamlContent, {
-        encoding: "utf-8",
-        flag: "wx",
-      });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-        throw error;
-      }
-      filename = `${baseName}~${timestamp}-${suffix}.yaml`;
-      suffix += 1;
-    }
+  // Ask the filesystem rather than comparing listed names, because names that
+  // differ only in capitals can be the same file.
+  while (await fileExists(join(snapshotsDir, filename))) {
+    filename = `${baseName}~${timestamp}-${suffix}.yaml`;
+    suffix += 1;
   }
+  await writeFileAtomic(join(snapshotsDir, filename), yamlContent);
 
   await pruneSnapshots(snapshotsDir);
   return filename;
@@ -275,7 +343,7 @@ export async function listSnapshots(
 
   const snapshots: SnapshotListItem[] = [];
   for (const entry of entries) {
-    if (!entry.isFile()) continue;
+    if (!entry.isFile() || !isSnapshotFile(entry.name)) continue;
     const stats = await stat(join(snapshotsDir, entry.name));
     snapshots.push({
       filename: entry.name,
@@ -362,13 +430,15 @@ export async function saveSnapshot(
   uuid: string,
   yamlContent: string,
 ): Promise<{ filename: string } | null> {
-  const folder = await findFolderByUuid(uuid);
-  if (!folder) {
-    return null;
-  }
+  return await withLayoutLock(uuid.toLowerCase(), async () => {
+    const folder = await findFolderByUuid(uuid);
+    if (!folder) {
+      return null;
+    }
 
-  const filename = await writeSnapshot(folder, yamlContent);
-  return { filename };
+    const filename = await writeSnapshot(folder, yamlContent);
+    return { filename };
+  });
 }
 
 /**
@@ -657,15 +727,19 @@ async function migrateLegacyLayout(
   const oldAssetsDir = join(dataDir, "assets", oldSlug);
   const newAssetsDir = join(folderPath, "assets");
   let assetsMoved = false;
+  // Rollback may only remove a folder this attempt created. One that was already
+  // there can hold assets an interrupted attempt moved.
+  let removeOnRollback = false;
 
   try {
     // Create new folder
-    await mkdir(folderPath, { recursive: true });
+    const created = await mkdir(folderPath, { recursive: true });
+    removeOnRollback = created !== undefined;
+    await removeStaleTempFiles(folderPath);
 
     // Write YAML to new location
     const yamlPath = join(folderPath, yamlFilename);
-    await writeFile(yamlPath, yamlContent, "utf-8");
-    const stats = await stat(yamlPath);
+    const mtime = await writeFileAtomic(yamlPath, yamlContent);
 
     // Move assets if they exist in old location
     try {
@@ -679,7 +753,8 @@ async function migrateLegacyLayout(
       // No old assets, that's fine
     }
 
-    // Delete old flat file(s)
+    // Delete old flat file(s), once the new folder is sure to survive a crash
+    await syncDirectory(dataDir);
     for (const ext of [".yaml", ".yml"]) {
       try {
         await rm(join(dataDir, `${oldSlug}${ext}`));
@@ -691,7 +766,7 @@ async function migrateLegacyLayout(
       }
     }
 
-    return { id: uuid, isNew: false, updatedAt: stats.mtime.toISOString() };
+    return { id: uuid, isNew: false, updatedAt: mtime.toISOString() };
   } catch (error) {
     if (assetsMoved) {
       try {
@@ -702,14 +777,17 @@ async function migrateLegacyLayout(
           { err: restoreError },
           `Failed to restore legacy assets for ${oldSlug}`,
         );
+        removeOnRollback = false;
       }
     }
 
     // Rollback: remove new folder
-    try {
-      await rm(folderPath, { recursive: true, force: true });
-    } catch {
-      // Best effort cleanup
+    if (removeOnRollback) {
+      try {
+        await rm(folderPath, { recursive: true, force: true });
+      } catch {
+        // Best effort cleanup
+      }
     }
     throw error;
   }
@@ -742,14 +820,15 @@ async function legacyLayoutExists(slug: string): Promise<boolean> {
  *
  * When `echoedUpdatedAt` (the updatedAt the client last received from the
  * server) differs from the stored copy's current updatedAt, the existing
- * YAML is copied into the layout's snapshots folder before the write.
+ * YAML is copied into the layout's snapshots folder before the write, unless
+ * it is identical to the new content.
  * Last write wins; the save is never rejected.
  *
  * When `options.preCarrierMigration` is set and the layout already exists, the
  * current on-disk YAML is also copied once to a durable pre-carrier-migration
- * backup ({@link PRE_CARRIER_BACKUP_FILENAME}) before the overwrite. The backup
- * is written with exclusive create, so a later migrating save never clobbers
- * it (idempotent), and it lives outside snapshots/ so it is never pruned.
+ * backup ({@link PRE_CARRIER_BACKUP_FILENAME}) before the overwrite. A later
+ * migrating save never clobbers an existing backup (idempotent), and it lives
+ * outside snapshots/ so it is never pruned.
  *
  * Returns the layout UUID, whether it was a new layout, and the stored
  * file's updatedAt (mtime, ISO 8601) for clients to echo on the next save
@@ -830,6 +909,7 @@ export async function saveLayout(
     // making the divergence check below read the two copies as identical and
     // overwrite a diverged copy without snapshotting it.
     let overwrittenMtimeMs: number | undefined;
+    let storedYamlFilename: string | undefined;
 
     // Pre-overwrite snapshot: when the client's echoed updatedAt does not
     // match the stored copy, the copies diverged. Capture the stored YAML
@@ -843,7 +923,9 @@ export async function saveLayout(
         // copy" rather than failing the save.
         let handle;
         try {
-          handle = await open(existingYamlPath, "r");
+          // Write access is needed because replacing a file, unlike writing to
+          // it, would succeed even when the file is read-only.
+          handle = await open(existingYamlPath, "r+");
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
             throw error;
@@ -851,6 +933,7 @@ export async function saveLayout(
           handle = undefined;
         }
         if (handle) {
+          storedYamlFilename = existingYamlFilename;
           try {
             const existingStats = await handle.stat();
             overwrittenMtimeMs = existingStats.mtime.getTime();
@@ -863,24 +946,25 @@ export async function saveLayout(
             if (diverged || options?.preCarrierMigration) {
               existingContent = await handle.readFile("utf-8");
             }
-            if (diverged && existingContent !== undefined) {
+            // An identical copy has nothing to lose. This is a client retrying
+            // a save that was written but then reported as failed.
+            if (
+              diverged &&
+              existingContent !== undefined &&
+              existingContent !== yamlContent
+            ) {
               await writeSnapshot(existingFolder, existingContent);
             }
             // Durable one-time pre-carrier-migration backup. Runs against the
-            // pre-rename folder (existingFolder), with exclusive create so a
-            // second migrating save never clobbers the original backup; an
-            // EEXIST is the idempotent no-op for "already backed up".
+            // pre-rename folder (existingFolder), under the layout lock, so a
+            // second migrating save never clobbers the original backup.
             if (options?.preCarrierMigration && existingContent !== undefined) {
-              try {
-                await writeFile(
-                  join(existingFolder, PRE_CARRIER_BACKUP_FILENAME),
-                  existingContent,
-                  { encoding: "utf-8", flag: "wx" },
-                );
-              } catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-                  throw error;
-                }
+              const backupPath = join(
+                existingFolder,
+                PRE_CARRIER_BACKUP_FILENAME,
+              );
+              if (!(await fileExists(backupPath))) {
+                await writeFileAtomic(backupPath, existingContent);
               }
             }
           } finally {
@@ -890,65 +974,58 @@ export async function saveLayout(
       }
     }
 
-    // Handle rename: if the folder name changed (name change), rename the folder
-    if (existingFolder && existingFolder !== folderPath) {
-      // Handle concurrent folder changes gracefully.
+    // Write into the current folder first. When the layout's name changed, the
+    // new file has a new name too, and findYamlInFolder keeps choosing the old
+    // one until the folder is renamed. That rename switches from the old layout
+    // to the new one in a single step, so a crash leaves one or the other.
+    const currentFolder = existingFolder ?? folderPath;
+    const createdFolder = await mkdir(currentFolder, { recursive: true });
+    if (createdFolder !== undefined) {
+      isNew = true;
+    }
+    await removeStaleTempFiles(currentFolder);
+    // A copy that already has the layout's new name is replaced too, so it must
+    // be writable as well.
+    const yamlPath = join(currentFolder, yamlFilename);
+    if (await fileExists(yamlPath)) {
+      await access(yamlPath, constants.W_OK);
+    }
+
+    // Keep mtime strictly newer than the copy this write replaces, so updatedAt
+    // is monotonic per layout even when the filesystem clock has not advanced
+    // since the previous write. This keeps the echoed-updatedAt divergence
+    // check honest under coarse mtime resolution.
+    const mtime = await writeFileAtomic(yamlPath, yamlContent, {
+      newerThanMs: overwrittenMtimeMs,
+      replaces: join(currentFolder, storedYamlFilename ?? yamlFilename),
+    });
+
+    if (currentFolder !== folderPath) {
+      await rename(currentFolder, folderPath);
+    }
+    // Not only when this save created or renamed the folder: an earlier save
+    // may have done so and then failed here.
+    await syncDirectory(getDataDir());
+
+    // Remove the old file, but only one that Rackula named itself. Generated
+    // names are lower-case ASCII, so two different ones are never the same file.
+    // A name typed by hand can be: on a case-insensitive disk Lab.rackula.yaml
+    // is the lab.rackula.yaml just written. Such a file is left in place.
+    if (
+      existingFolder &&
+      storedYamlFilename === generatedYamlFilename(existingFolder) &&
+      storedYamlFilename !== yamlFilename
+    ) {
       try {
-        await rename(existingFolder, folderPath);
+        await rm(join(folderPath, storedYamlFilename), { force: true });
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-          throw error;
-        }
-        isNew = true;
-      }
-
-      // Delete old yaml file if it has a different name
-      const oldYamlFilename = await findYamlInFolder(folderPath).catch(
-        () => null,
-      );
-      if (oldYamlFilename && oldYamlFilename !== yamlFilename) {
-        try {
-          await rm(join(folderPath, oldYamlFilename));
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-            logger.warn(
-              { err: error },
-              `Failed to delete stale YAML file "${oldYamlFilename}" in "${folderPath}"`,
-            );
-          }
-        }
+        logger.warn(
+          { err: error },
+          `Failed to delete stale YAML file "${storedYamlFilename}" in "${folderPath}"`,
+        );
       }
     }
-
-    // Create folder if it doesn't exist
-    await mkdir(folderPath, { recursive: true });
-
-    // Write the YAML file. Stat the same descriptor so the returned
-    // updatedAt belongs to this write, not to a concurrent writer's file.
-    const yamlPath = join(folderPath, yamlFilename);
-    const handle = await open(yamlPath, "w");
-    try {
-      await handle.writeFile(yamlContent, "utf-8");
-      let stats = await handle.stat();
-      let mtime = stats.mtime;
-      // Guarantee a strictly newer mtime than the copy this write replaced, so
-      // updatedAt is monotonic per layout even when the filesystem clock has
-      // not advanced since the previous write. This keeps the echoed-updatedAt
-      // divergence check honest under coarse mtime resolution. Only mtime is
-      // bumped; atime is preserved since storage never reads it.
-      if (
-        overwrittenMtimeMs !== undefined &&
-        mtime.getTime() <= overwrittenMtimeMs
-      ) {
-        const bumped = new Date(overwrittenMtimeMs + 1);
-        await handle.utimes(stats.atime, bumped);
-        stats = await handle.stat();
-        mtime = stats.mtime;
-      }
-      return { id: uuid, isNew, updatedAt: mtime.toISOString() };
-    } finally {
-      await handle.close();
-    }
+    return { id: uuid, isNew, updatedAt: mtime.toISOString() };
   });
 }
 
