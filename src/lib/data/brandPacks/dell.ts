@@ -1110,12 +1110,8 @@ export const dellDevices: DeviceType[] = [
       consolePort("front"),
       usbPort("front"),
     ],
-    // The N3048 has one internal C14 supply and an optional external RPS720
-    // redundant feed through a DC receptacle, not a second C14 inlet.
-    power_ports: [
-      { name: "PS1", type: "iec-60320-c14" },
-      { name: "RPS", type: "dc-terminal" },
-    ],
+    // The N3048 supports two hot-swap 200 W FRU power supplies (PS1/PS2).
+    power_ports: dualPsus(),
   },
   {
     slug: "dell-powerswitch-n3248te-on",
