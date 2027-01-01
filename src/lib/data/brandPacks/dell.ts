@@ -751,7 +751,8 @@ export const dellDevices: DeviceType[] = [
   // Dell PowerSwitch family: campus/access and data-center switches.
   // Port layouts and counts follow the Dell installation/setup guides for each
   // series. All are full-depth chassis; the S4112F-ON is a 209 mm half-width
-  // 1U switch and therefore keeps slot_width: 1 (it mounts in a carrier).
+  // 1U switch and therefore keeps slot_width: 1 with its measured width (it
+  // mounts in a carrier).
 
   {
     slug: "dell-powerswitch-s4048-on",
@@ -881,6 +882,7 @@ export const dellDevices: DeviceType[] = [
     slug: "dell-powerswitch-s4112f-on",
     u_height: 1,
     slot_width: 1,
+    width_mm: 209,
     manufacturer: "Dell",
     model: "PowerSwitch S4112F-ON",
     is_full_depth: true,
@@ -1108,7 +1110,12 @@ export const dellDevices: DeviceType[] = [
       consolePort("front"),
       usbPort("front"),
     ],
-    power_ports: dualPsus(),
+    // The N3048 has one internal C14 supply and an optional external RPS720
+    // redundant feed through a DC receptacle, not a second C14 inlet.
+    power_ports: [
+      { name: "PS1", type: "iec-60320-c14" },
+      { name: "RPS", type: "dc-terminal" },
+    ],
   },
   {
     slug: "dell-powerswitch-n3248te-on",
