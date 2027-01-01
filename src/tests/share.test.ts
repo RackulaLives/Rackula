@@ -598,6 +598,23 @@ describe("generateShareUrl", () => {
 
     expect(url).toMatch(/^https:\/\/custom\.domain\.com\/app\/\?l=/);
   });
+
+  it("uses shareBaseUrl from runtime config when set", () => {
+    vi.stubGlobal("window", {
+      location: { origin: "rackula://app", pathname: "/" },
+      __RACKULA_CONFIG__: { shareBaseUrl: "https://count.racku.la/" },
+    });
+
+    const url = generateShareUrl(createLayoutWithDevices());
+
+    expect(url).toMatch(/^https:\/\/count\.racku\.la\/\?l=/);
+  });
+
+  it("falls back to origin and pathname when shareBaseUrl is unset", () => {
+    const url = generateShareUrl(createLayoutWithDevices());
+
+    expect(url).toMatch(/^https:\/\/app\.racku\.la\/\?l=/);
+  });
 });
 
 // =============================================================================

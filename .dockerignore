@@ -26,6 +26,9 @@ test-results
 # Documentation (keep README for reference)
 docs
 
+# Desktop app (not part of the images)
+desktop
+
 # Development files
 .env.local
 .env.development
