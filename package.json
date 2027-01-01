@@ -55,7 +55,7 @@
     "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.6",
     "@vitest/coverage-v8": "^5.1.2",
-    "@vitest/eslint-plugin": "^1.6.29",
+    "@vitest/eslint-plugin": "^1.6.30",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-svelte": "^3.24.1",
