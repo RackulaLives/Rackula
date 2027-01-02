@@ -837,6 +837,20 @@ import netgearProsafeGs510tppRear from "$lib/assets/device-images/netgear/netgea
 import netgearS330028xPoepFront from "$lib/assets/device-images/netgear/netgear-s3300-28x-poep.front.webp";
 import netgearS330052xFront from "$lib/assets/device-images/netgear/netgear-s3300-52x.front.webp";
 
+// OPENGEAR images
+import opengearCm71162DacFront from "$lib/assets/device-images/opengear/opengear-cm7116-2-dac.front.webp";
+import opengearCm71162DacRear from "$lib/assets/device-images/opengear/opengear-cm7116-2-dac.rear.webp";
+import opengearCm71162SacFront from "$lib/assets/device-images/opengear/opengear-cm7116-2-sac.front.webp";
+import opengearCm71162SacRear from "$lib/assets/device-images/opengear/opengear-cm7116-2-sac.rear.webp";
+import opengearCm71322DacFront from "$lib/assets/device-images/opengear/opengear-cm7132-2-dac.front.webp";
+import opengearCm71322DacRear from "$lib/assets/device-images/opengear/opengear-cm7132-2-dac.rear.webp";
+import opengearCm71482DacFront from "$lib/assets/device-images/opengear/opengear-cm7148-2-dac.front.webp";
+import opengearCm71482DacRear from "$lib/assets/device-images/opengear/opengear-cm7148-2-dac.rear.webp";
+import opengearCm71482SacFront from "$lib/assets/device-images/opengear/opengear-cm7148-2-sac.front.webp";
+import opengearCm71482SacRear from "$lib/assets/device-images/opengear/opengear-cm7148-2-sac.rear.webp";
+import opengearCm7196a2DacFront from "$lib/assets/device-images/opengear/opengear-cm7196a-2-dac.front.webp";
+import opengearCm7196a2DacRear from "$lib/assets/device-images/opengear/opengear-cm7196a-2-dac.rear.webp";
+
 // PALO-ALTO images
 import paloAltoPa200Front from "$lib/assets/device-images/palo-alto/palo-alto-pa-200.front.webp";
 import paloAltoPa3020Front from "$lib/assets/device-images/palo-alto/palo-alto-pa-3020.front.webp";
@@ -2288,6 +2302,32 @@ const BUNDLED_IMAGES: Record<string, BundledImageSet> = {
   },
   "netgear-s3300-28x-poep": { front: netgearS330028xPoepFront },
   "netgear-s3300-52x": { front: netgearS330052xFront },
+
+  // OPENGEAR
+  "opengear-cm7116-2-dac": {
+    front: opengearCm71162DacFront,
+    rear: opengearCm71162DacRear,
+  },
+  "opengear-cm7116-2-sac": {
+    front: opengearCm71162SacFront,
+    rear: opengearCm71162SacRear,
+  },
+  "opengear-cm7132-2-dac": {
+    front: opengearCm71322DacFront,
+    rear: opengearCm71322DacRear,
+  },
+  "opengear-cm7148-2-dac": {
+    front: opengearCm71482DacFront,
+    rear: opengearCm71482DacRear,
+  },
+  "opengear-cm7148-2-sac": {
+    front: opengearCm71482SacFront,
+    rear: opengearCm71482SacRear,
+  },
+  "opengear-cm7196a-2-dac": {
+    front: opengearCm7196a2DacFront,
+    rear: opengearCm7196a2DacRear,
+  },
 
   // PALO-ALTO
   "palo-alto-pa-200": { front: paloAltoPa200Front },
