@@ -416,12 +416,42 @@ import dellPowerscaleF710Rear from "$lib/assets/device-images/dell/dell-powersca
 import dellPowerswitchN1548Front from "$lib/assets/device-images/dell/dell-powerswitch-n1548.front.webp";
 import dellPowerswitchN2048Front from "$lib/assets/device-images/dell/dell-powerswitch-n2048.front.webp";
 import dellPowerswitchN2048Rear from "$lib/assets/device-images/dell/dell-powerswitch-n2048.rear.webp";
+import dellPowerswitchN2248xOnFront from "$lib/assets/device-images/dell/dell-powerswitch-n2248x-on.front.webp";
+import dellPowerswitchN2248xOnRear from "$lib/assets/device-images/dell/dell-powerswitch-n2248x-on.rear.webp";
+import dellPowerswitchN3048Front from "$lib/assets/device-images/dell/dell-powerswitch-n3048.front.webp";
+import dellPowerswitchN3048Rear from "$lib/assets/device-images/dell/dell-powerswitch-n3048.rear.webp";
 import dellPowerswitchN3248pOnFront from "$lib/assets/device-images/dell/dell-powerswitch-n3248p-on.front.webp";
 import dellPowerswitchN3248pOnRear from "$lib/assets/device-images/dell/dell-powerswitch-n3248p-on.rear.webp";
+import dellPowerswitchN3248teOnFront from "$lib/assets/device-images/dell/dell-powerswitch-n3248te-on.front.webp";
+import dellPowerswitchN3248teOnRear from "$lib/assets/device-images/dell/dell-powerswitch-n3248te-on.rear.webp";
+import dellPowerswitchN4032Front from "$lib/assets/device-images/dell/dell-powerswitch-n4032.front.webp";
+import dellPowerswitchN4032Rear from "$lib/assets/device-images/dell/dell-powerswitch-n4032.rear.webp";
+import dellPowerswitchN4032fFront from "$lib/assets/device-images/dell/dell-powerswitch-n4032f.front.webp";
+import dellPowerswitchN4032fRear from "$lib/assets/device-images/dell/dell-powerswitch-n4032f.rear.webp";
+import dellPowerswitchN4064Front from "$lib/assets/device-images/dell/dell-powerswitch-n4064.front.webp";
+import dellPowerswitchN4064Rear from "$lib/assets/device-images/dell/dell-powerswitch-n4064.rear.webp";
+import dellPowerswitchN4064fFront from "$lib/assets/device-images/dell/dell-powerswitch-n4064f.front.webp";
+import dellPowerswitchN4064fRear from "$lib/assets/device-images/dell/dell-powerswitch-n4064f.rear.webp";
+import dellPowerswitchS3048OnOs9Front from "$lib/assets/device-images/dell/dell-powerswitch-s3048-on-os9.front.webp";
+import dellPowerswitchS3048OnOs9Rear from "$lib/assets/device-images/dell/dell-powerswitch-s3048-on-os9.rear.webp";
+import dellPowerswitchS4048OnFront from "$lib/assets/device-images/dell/dell-powerswitch-s4048-on.front.webp";
+import dellPowerswitchS4048OnRear from "$lib/assets/device-images/dell/dell-powerswitch-s4048-on.rear.webp";
+import dellPowerswitchS4112fOnFront from "$lib/assets/device-images/dell/dell-powerswitch-s4112f-on.front.webp";
+import dellPowerswitchS4112fOnRear from "$lib/assets/device-images/dell/dell-powerswitch-s4112f-on.rear.webp";
 import dellPowerswitchS4128fOnFront from "$lib/assets/device-images/dell/dell-powerswitch-s4128f-on.front.webp";
 import dellPowerswitchS4128fOnRear from "$lib/assets/device-images/dell/dell-powerswitch-s4128f-on.rear.webp";
+import dellPowerswitchS4148fOnFront from "$lib/assets/device-images/dell/dell-powerswitch-s4148f-on.front.webp";
+import dellPowerswitchS4148fOnRear from "$lib/assets/device-images/dell/dell-powerswitch-s4148f-on.rear.webp";
+import dellPowerswitchS4148tOnFront from "$lib/assets/device-images/dell/dell-powerswitch-s4148t-on.front.webp";
+import dellPowerswitchS4148tOnRear from "$lib/assets/device-images/dell/dell-powerswitch-s4148t-on.rear.webp";
+import dellPowerswitchS5224fOnFront from "$lib/assets/device-images/dell/dell-powerswitch-s5224f-on.front.webp";
+import dellPowerswitchS5224fOnRear from "$lib/assets/device-images/dell/dell-powerswitch-s5224f-on.rear.webp";
 import dellPowerswitchS5232fOnFront from "$lib/assets/device-images/dell/dell-powerswitch-s5232f-on.front.webp";
 import dellPowerswitchS5248fOnFront from "$lib/assets/device-images/dell/dell-powerswitch-s5248f-on.front.webp";
+import dellPowerswitchS6100OnFront from "$lib/assets/device-images/dell/dell-powerswitch-s6100-on.front.webp";
+import dellPowerswitchS6100OnRear from "$lib/assets/device-images/dell/dell-powerswitch-s6100-on.rear.webp";
+import dellPowerswitchZ9332fOnFront from "$lib/assets/device-images/dell/dell-powerswitch-z9332f-on.front.webp";
+import dellPowerswitchZ9332fOnRear from "$lib/assets/device-images/dell/dell-powerswitch-z9332f-on.rear.webp";
 import dellVxrailE560Front from "$lib/assets/device-images/dell/dell-vxrail-e560.front.webp";
 import dellVxrailE560Rear from "$lib/assets/device-images/dell/dell-vxrail-e560.rear.webp";
 import dellVxrailE660Front from "$lib/assets/device-images/dell/dell-vxrail-e660.front.webp";
@@ -1633,16 +1663,76 @@ const BUNDLED_IMAGES: Record<string, BundledImageSet> = {
     front: dellPowerswitchN2048Front,
     rear: dellPowerswitchN2048Rear,
   },
+  "dell-powerswitch-n2248x-on": {
+    front: dellPowerswitchN2248xOnFront,
+    rear: dellPowerswitchN2248xOnRear,
+  },
+  "dell-powerswitch-n3048": {
+    front: dellPowerswitchN3048Front,
+    rear: dellPowerswitchN3048Rear,
+  },
   "dell-powerswitch-n3248p-on": {
     front: dellPowerswitchN3248pOnFront,
     rear: dellPowerswitchN3248pOnRear,
+  },
+  "dell-powerswitch-n3248te-on": {
+    front: dellPowerswitchN3248teOnFront,
+    rear: dellPowerswitchN3248teOnRear,
+  },
+  "dell-powerswitch-n4032": {
+    front: dellPowerswitchN4032Front,
+    rear: dellPowerswitchN4032Rear,
+  },
+  "dell-powerswitch-n4032f": {
+    front: dellPowerswitchN4032fFront,
+    rear: dellPowerswitchN4032fRear,
+  },
+  "dell-powerswitch-n4064": {
+    front: dellPowerswitchN4064Front,
+    rear: dellPowerswitchN4064Rear,
+  },
+  "dell-powerswitch-n4064f": {
+    front: dellPowerswitchN4064fFront,
+    rear: dellPowerswitchN4064fRear,
+  },
+  "dell-powerswitch-s3048-on-os9": {
+    front: dellPowerswitchS3048OnOs9Front,
+    rear: dellPowerswitchS3048OnOs9Rear,
+  },
+  "dell-powerswitch-s4048-on": {
+    front: dellPowerswitchS4048OnFront,
+    rear: dellPowerswitchS4048OnRear,
+  },
+  "dell-powerswitch-s4112f-on": {
+    front: dellPowerswitchS4112fOnFront,
+    rear: dellPowerswitchS4112fOnRear,
   },
   "dell-powerswitch-s4128f-on": {
     front: dellPowerswitchS4128fOnFront,
     rear: dellPowerswitchS4128fOnRear,
   },
+  "dell-powerswitch-s4148f-on": {
+    front: dellPowerswitchS4148fOnFront,
+    rear: dellPowerswitchS4148fOnRear,
+  },
+  "dell-powerswitch-s4148t-on": {
+    front: dellPowerswitchS4148tOnFront,
+    rear: dellPowerswitchS4148tOnRear,
+  },
+  "dell-powerswitch-s5224f-on": {
+    front: dellPowerswitchS5224fOnFront,
+    rear: dellPowerswitchS5224fOnRear,
+  },
   "dell-powerswitch-s5232f-on": { front: dellPowerswitchS5232fOnFront },
   "dell-powerswitch-s5248f-on": { front: dellPowerswitchS5248fOnFront },
+  "dell-powerswitch-s6100-on": {
+    front: dellPowerswitchS6100OnFront,
+    rear: dellPowerswitchS6100OnRear,
+  },
+  "dell-powerswitch-z9332f-on": {
+    front: dellPowerswitchZ9332fOnFront,
+    rear: dellPowerswitchZ9332fOnRear,
+  },
   "dell-vxrail-e560": { front: dellVxrailE560Front, rear: dellVxrailE560Rear },
   "dell-vxrail-e660": { front: dellVxrailE660Front, rear: dellVxrailE660Rear },
 

@@ -4,8 +4,48 @@
  * Source: NetBox community devicetype-library
  */
 
-import type { DeviceType } from "$lib/types";
+import type { DeviceType, InterfaceTemplate, PowerPort } from "$lib/types";
 import { CATEGORY_COLOURS } from "$lib/types/constants";
+
+type PortPosition = NonNullable<InterfaceTemplate["position"]>;
+
+function ports(
+  prefix: string,
+  start: number,
+  end: number,
+  type: InterfaceTemplate["type"],
+  extra: Partial<InterfaceTemplate> = {},
+): InterfaceTemplate[] {
+  return Array.from({ length: end - start + 1 }, (_, i) => ({
+    name: `${prefix}${start + i}`,
+    type,
+    ...extra,
+  }));
+}
+
+function consolePort(position: PortPosition): InterfaceTemplate {
+  return { name: "Console", type: "console", position };
+}
+
+function usbConsole(position: PortPosition): InterfaceTemplate {
+  return {
+    name: "Micro-USB console",
+    type: "usb-micro-b",
+    mgmt_only: true,
+    position,
+  };
+}
+
+function usbPort(position: PortPosition): InterfaceTemplate {
+  return { name: "USB", type: "usb-a", position };
+}
+
+function dualPsus(): PowerPort[] {
+  return [
+    { name: "PS1", type: "iec-60320-c14" },
+    { name: "PS2", type: "iec-60320-c14" },
+  ];
+}
 
 /**
  * Dell PowerEdge device definitions (25 rack-mountable servers)
@@ -706,5 +746,427 @@ export const dellDevices: DeviceType[] = [
     colour: CATEGORY_COLOURS.network,
     category: "network",
     front_image: true,
+  },
+
+  // Dell PowerSwitch family: campus/access and data-center switches.
+  // Port layouts and counts follow the Dell installation/setup guides for each
+  // series. All are full-depth chassis; the S4112F-ON is a 209 mm half-width
+  // 1U switch and therefore keeps slot_width: 1 with its measured width (it
+  // mounts in a carrier).
+
+  {
+    slug: "dell-powerswitch-s4048-on",
+    u_height: 1,
+    manufacturer: "Dell",
+    model: "PowerSwitch S4048-ON",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      ...ports("TenGigabitEthernet 1/", 1, 48, "10gbase-x-sfpp"),
+      ...ports("fortyGigE 1/", 49, 54, "40gbase-x-qsfpp"),
+      {
+        name: "Management1",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "rear",
+      },
+      consolePort("rear"),
+      usbConsole("front"),
+      usbPort("front"),
+    ],
+    power_ports: dualPsus(),
+  },
+  {
+    slug: "dell-powerswitch-n4064",
+    u_height: 1,
+    manufacturer: "Dell",
+    model: "PowerSwitch N4064",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      ...ports("Te1/0/", 1, 48, "10gbase-t"),
+      ...ports("Fo1/0/", 1, 2, "40gbase-x-qsfpp"),
+      {
+        name: "out-of-band",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "rear",
+      },
+      consolePort("rear"),
+      usbPort("front"),
+    ],
+    power_ports: dualPsus(),
+  },
+  {
+    slug: "dell-powerswitch-n4064f",
+    u_height: 1,
+    manufacturer: "Dell",
+    model: "PowerSwitch N4064F",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      ...ports("Te1/0/", 1, 48, "10gbase-x-sfpp"),
+      ...ports("Fo1/0/", 1, 2, "40gbase-x-qsfpp"),
+      {
+        name: "out-of-band",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "rear",
+      },
+      consolePort("rear"),
+      usbPort("front"),
+    ],
+    power_ports: dualPsus(),
+  },
+  {
+    slug: "dell-powerswitch-n4032",
+    u_height: 1,
+    manufacturer: "Dell",
+    model: "PowerSwitch N4032",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      ...ports("Te1/0/", 1, 24, "10gbase-t"),
+      {
+        name: "out-of-band",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "rear",
+      },
+      consolePort("rear"),
+      usbPort("front"),
+    ],
+    power_ports: dualPsus(),
+  },
+  {
+    slug: "dell-powerswitch-n4032f",
+    u_height: 1,
+    manufacturer: "Dell",
+    model: "PowerSwitch N4032F",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      ...ports("Te1/0/", 1, 24, "10gbase-x-sfpp"),
+      {
+        name: "out-of-band",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "rear",
+      },
+      consolePort("rear"),
+      usbPort("front"),
+    ],
+    power_ports: dualPsus(),
+  },
+  {
+    slug: "dell-powerswitch-s4112f-on",
+    u_height: 1,
+    slot_width: 1,
+    width_mm: 209,
+    manufacturer: "Dell",
+    model: "PowerSwitch S4112F-ON",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      ...ports("Ethernet 1/1/", 1, 12, "10gbase-x-sfpp"),
+      ...ports("Ethernet 1/1/", 13, 15, "100gbase-x-qsfp28"),
+      {
+        name: "Management 1/1/1",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "front",
+      },
+      consolePort("front"),
+      usbConsole("front"),
+      usbPort("front"),
+    ],
+    power_ports: dualPsus(),
+  },
+  {
+    slug: "dell-powerswitch-s4148f-on",
+    u_height: 1,
+    manufacturer: "Dell",
+    model: "PowerSwitch S4148F-ON",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      ...ports("Ethernet 1/1/", 1, 24, "10gbase-x-sfpp"),
+      { name: "Ethernet 1/1/25", type: "100gbase-x-qsfp28" },
+      { name: "Ethernet 1/1/26", type: "100gbase-x-qsfp28" },
+      { name: "Ethernet 1/1/27", type: "40gbase-x-qsfpp" },
+      { name: "Ethernet 1/1/28", type: "40gbase-x-qsfpp" },
+      { name: "Ethernet 1/1/29", type: "100gbase-x-qsfp28" },
+      { name: "Ethernet 1/1/30", type: "100gbase-x-qsfp28" },
+      ...ports("Ethernet 1/1/", 31, 54, "10gbase-x-sfpp"),
+      {
+        name: "mgmt 1/1/1",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "rear",
+      },
+      consolePort("rear"),
+      usbConsole("front"),
+      usbPort("front"),
+    ],
+    power_ports: dualPsus(),
+  },
+  {
+    slug: "dell-powerswitch-s4148t-on",
+    u_height: 1,
+    manufacturer: "Dell",
+    model: "PowerSwitch S4148T-ON",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      ...ports("Ethernet 1/1/", 1, 24, "10gbase-t"),
+      { name: "Ethernet 1/1/25", type: "100gbase-x-qsfp28" },
+      { name: "Ethernet 1/1/26", type: "100gbase-x-qsfp28" },
+      { name: "Ethernet 1/1/27", type: "40gbase-x-qsfpp" },
+      { name: "Ethernet 1/1/28", type: "40gbase-x-qsfpp" },
+      { name: "Ethernet 1/1/29", type: "100gbase-x-qsfp28" },
+      { name: "Ethernet 1/1/30", type: "100gbase-x-qsfp28" },
+      ...ports("Ethernet 1/1/", 31, 54, "10gbase-t"),
+      {
+        name: "mgmt 1/1/1",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "rear",
+      },
+      consolePort("rear"),
+      usbConsole("front"),
+      usbPort("front"),
+    ],
+    power_ports: dualPsus(),
+  },
+  {
+    slug: "dell-powerswitch-s5224f-on",
+    u_height: 1,
+    manufacturer: "Dell",
+    model: "PowerSwitch S5224F-ON",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      ...ports("Ethernet 1/1/", 1, 24, "25gbase-x-sfp28"),
+      ...ports("Ethernet 1/1/", 25, 28, "100gbase-x-qsfp28"),
+      {
+        name: "mgmt 1/1/1",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "rear",
+      },
+      consolePort("rear"),
+      usbConsole("rear"),
+      usbPort("rear"),
+    ],
+    power_ports: dualPsus(),
+  },
+  {
+    slug: "dell-powerswitch-s3048-on-os9",
+    u_height: 1,
+    manufacturer: "Dell",
+    model: "PowerSwitch S3048-ON (OS9)",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      ...ports("GigabitEthernet 1/", 1, 48, "1000base-t"),
+      ...ports("TenGigabitEthernet 1/", 49, 52, "10gbase-x-sfpp"),
+      {
+        name: "ManagementEthernet 1/1",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "front",
+      },
+      consolePort("front"),
+      usbPort("front"),
+    ],
+    power_ports: dualPsus(),
+  },
+  {
+    slug: "dell-powerswitch-s6100-on",
+    u_height: 2,
+    manufacturer: "Dell",
+    model: "PowerSwitch S6100-ON",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      {
+        name: "ManagementEthernet 1/1",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "front",
+      },
+      ...ports("TenGigabitEthernet 1/5/", 1, 2, "10gbase-x-sfpp", {
+        position: "front",
+      }),
+      consolePort("front"),
+      usbConsole("front"),
+      usbPort("front"),
+    ],
+    power_ports: dualPsus(),
+  },
+  {
+    slug: "dell-powerswitch-z9332f-on",
+    u_height: 1,
+    manufacturer: "Dell",
+    model: "PowerSwitch Z9332F-ON",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      ...ports("Ethernet 1/1/", 1, 32, "400gbase-x-qsfpdd"),
+      ...ports("Ethernet 1/1/", 33, 34, "10gbase-x-sfpp"),
+      {
+        name: "mgmt 1/1/1",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "front",
+      },
+      consolePort("front"),
+      usbPort("front"),
+    ],
+    power_ports: dualPsus(),
+  },
+  {
+    slug: "dell-powerswitch-n3048",
+    u_height: 1,
+    manufacturer: "Dell",
+    model: "PowerSwitch N3048",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      ...ports("Gi1/0/", 1, 46, "1000base-t"),
+      {
+        name: "Gi1/0/47",
+        type: "1000base-t",
+        label: "Combo RJ45/SFP",
+      },
+      {
+        name: "Gi1/0/48",
+        type: "1000base-t",
+        label: "Combo RJ45/SFP",
+      },
+      ...ports("Te1/0/", 1, 2, "10gbase-x-sfpp"),
+      ...ports("Tw1/0/", 1, 2, "other", {
+        position: "rear",
+        label: "Mini-SAS stacking",
+      }),
+      {
+        name: "out-of-band",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "front",
+      },
+      consolePort("front"),
+      usbPort("front"),
+    ],
+    // The N3048 supports two hot-swap 200 W FRU power supplies (PS1/PS2).
+    power_ports: dualPsus(),
+  },
+  {
+    slug: "dell-powerswitch-n3248te-on",
+    u_height: 1,
+    manufacturer: "Dell",
+    model: "PowerSwitch N3248TE-ON",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      ...ports("Ethernet 1/1/", 1, 48, "1000base-t"),
+      ...ports("Ethernet 1/1/", 49, 52, "10gbase-x-sfpp"),
+      ...ports("Ethernet 1/1/", 53, 54, "100gbase-x-qsfp28", {
+        position: "rear",
+      }),
+      {
+        name: "mgmt 1/1/1",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "front",
+      },
+      consolePort("front"),
+      usbConsole("front"),
+      usbPort("front"),
+    ],
+    power_ports: dualPsus(),
+  },
+  {
+    slug: "dell-powerswitch-n2248x-on",
+    u_height: 1,
+    manufacturer: "Dell",
+    model: "PowerSwitch N2248X-ON",
+    is_full_depth: true,
+    airflow: "front-to-rear",
+    colour: CATEGORY_COLOURS.network,
+    category: "network",
+    front_image: true,
+    rear_image: true,
+    interfaces: [
+      ...ports("Gi1/0/", 1, 48, "2.5gbase-t"),
+      ...ports("Tw1/0/", 1, 4, "25gbase-x-sfp28"),
+      ...ports("Fo1/0/", 1, 2, "40gbase-x-qsfpp", { position: "rear" }),
+      {
+        name: "out-of-band",
+        type: "1000base-t",
+        mgmt_only: true,
+        position: "front",
+      },
+      consolePort("front"),
+      usbConsole("front"),
+      usbPort("front"),
+    ],
+    power_ports: dualPsus(),
   },
 ];
