@@ -455,6 +455,29 @@ import eatonTrippLiteSmart1500rmxl2uaRear from "$lib/assets/device-images/eaton/
 import eatonTrippLiteSmart2200crmxlFront from "$lib/assets/device-images/eaton/eaton-tripp-lite-smart2200crmxl.front.webp";
 import eatonTrippLiteSmart2200crmxlRear from "$lib/assets/device-images/eaton/eaton-tripp-lite-smart2200crmxl.rear.webp";
 
+// EXTREME-NETWORKS images
+import extremeNetworks412024mw4yFront from "$lib/assets/device-images/extreme-networks/extreme-networks-4120-24mw-4y.front.webp";
+import extremeNetworks412024mw4yRear from "$lib/assets/device-images/extreme-networks/extreme-networks-4120-24mw-4y.rear.webp";
+import extremeNetworks422024p4xFront from "$lib/assets/device-images/extreme-networks/extreme-networks-4220-24p-4x.front.webp";
+import extremeNetworks422024p4xRear from "$lib/assets/device-images/extreme-networks/extreme-networks-4220-24p-4x.rear.webp";
+import extremeNetworks512024x4yFront from "$lib/assets/device-images/extreme-networks/extreme-networks-5120-24x-4y.front.webp";
+import extremeNetworks512024x4yRear from "$lib/assets/device-images/extreme-networks/extreme-networks-5120-24x-4y.rear.webp";
+import extremeNetworks532048p8xeFront from "$lib/assets/device-images/extreme-networks/extreme-networks-5320-48p-8xe.front.webp";
+import extremeNetworks532048p8xeRear from "$lib/assets/device-images/extreme-networks/extreme-networks-5320-48p-8xe.rear.webp";
+import extremeNetworksX15024tFront from "$lib/assets/device-images/extreme-networks/extreme-networks-x150-24t.front.webp";
+import extremeNetworksX44048pFront from "$lib/assets/device-images/extreme-networks/extreme-networks-x440-48p.front.webp";
+import extremeNetworksX44048pRear from "$lib/assets/device-images/extreme-networks/extreme-networks-x440-48p.rear.webp";
+import extremeNetworksX440G248p10ge4Front from "$lib/assets/device-images/extreme-networks/extreme-networks-x440-g2-48p-10ge4.front.webp";
+import extremeNetworksX440G248p10ge4Rear from "$lib/assets/device-images/extreme-networks/extreme-networks-x440-g2-48p-10ge4.rear.webp";
+import extremeNetworksX59024t1q2cFront from "$lib/assets/device-images/extreme-networks/extreme-networks-x590-24t-1q-2c.front.webp";
+import extremeNetworksX59024t1q2cRear from "$lib/assets/device-images/extreme-networks/extreme-networks-x590-24t-1q-2c.rear.webp";
+import extremeNetworksX62016tFront from "$lib/assets/device-images/extreme-networks/extreme-networks-x620-16t.front.webp";
+import extremeNetworksX62016tRear from "$lib/assets/device-images/extreme-networks/extreme-networks-x620-16t.rear.webp";
+import extremeNetworksX69048t2q4cFront from "$lib/assets/device-images/extreme-networks/extreme-networks-x690-48t-2q-4c.front.webp";
+import extremeNetworksX69048t2q4cRear from "$lib/assets/device-images/extreme-networks/extreme-networks-x690-48t-2q-4c.rear.webp";
+import extremeNetworksX69548y8cFront from "$lib/assets/device-images/extreme-networks/extreme-networks-x695-48y-8c.front.webp";
+import extremeNetworksX69548y8cRear from "$lib/assets/device-images/extreme-networks/extreme-networks-x695-48y-8c.rear.webp";
+
 // FORTINET images
 import fortinetFaz3700gFront from "$lib/assets/device-images/fortinet/fortinet-faz-3700g.front.webp";
 import fortinetFaz3700gRear from "$lib/assets/device-images/fortinet/fortinet-faz-3700g.rear.webp";
@@ -1696,6 +1719,49 @@ const BUNDLED_IMAGES: Record<string, BundledImageSet> = {
   "eaton-tripp-lite-smart2200crmxl": {
     front: eatonTrippLiteSmart2200crmxlFront,
     rear: eatonTrippLiteSmart2200crmxlRear,
+  },
+
+  // EXTREME-NETWORKS
+  "extreme-networks-4120-24mw-4y": {
+    front: extremeNetworks412024mw4yFront,
+    rear: extremeNetworks412024mw4yRear,
+  },
+  "extreme-networks-4220-24p-4x": {
+    front: extremeNetworks422024p4xFront,
+    rear: extremeNetworks422024p4xRear,
+  },
+  "extreme-networks-5120-24x-4y": {
+    front: extremeNetworks512024x4yFront,
+    rear: extremeNetworks512024x4yRear,
+  },
+  "extreme-networks-5320-48p-8xe": {
+    front: extremeNetworks532048p8xeFront,
+    rear: extremeNetworks532048p8xeRear,
+  },
+  "extreme-networks-x150-24t": { front: extremeNetworksX15024tFront },
+  "extreme-networks-x440-48p": {
+    front: extremeNetworksX44048pFront,
+    rear: extremeNetworksX44048pRear,
+  },
+  "extreme-networks-x440-g2-48p-10ge4": {
+    front: extremeNetworksX440G248p10ge4Front,
+    rear: extremeNetworksX440G248p10ge4Rear,
+  },
+  "extreme-networks-x590-24t-1q-2c": {
+    front: extremeNetworksX59024t1q2cFront,
+    rear: extremeNetworksX59024t1q2cRear,
+  },
+  "extreme-networks-x620-16t": {
+    front: extremeNetworksX62016tFront,
+    rear: extremeNetworksX62016tRear,
+  },
+  "extreme-networks-x690-48t-2q-4c": {
+    front: extremeNetworksX69048t2q4cFront,
+    rear: extremeNetworksX69048t2q4cRear,
+  },
+  "extreme-networks-x695-48y-8c": {
+    front: extremeNetworksX69548y8cFront,
+    rear: extremeNetworksX69548y8cRear,
   },
 
   // FORTINET
